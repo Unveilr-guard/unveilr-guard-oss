@@ -1,0 +1,12 @@
+apiVersion: guard.unveilr.ai/v1alpha1
+kind: Policy
+metadata:
+  name: restricted-network
+  description: Deny tools whose name declares a network fetch. This does not filter arbitrary sockets.
+spec:
+  rules:
+    - id: deny-fetch
+      description: Network fetch tools are denied at the proxy.
+      match:
+        action.name: [http_get, http_post, fetch, curl]
+      effect: deny

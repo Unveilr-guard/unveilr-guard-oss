@@ -1,0 +1,12 @@
+apiVersion: guard.unveilr.ai/v1alpha1
+kind: Policy
+metadata:
+  name: sensitive-files
+  description: Deny reads of named sensitive tools. Pair with the proxy filesystem allowlist for paths.
+spec:
+  rules:
+    - id: deny-secret-reads
+      description: Tools that read credential material are denied.
+      match:
+        action.name: [read_file, read_secret]
+      effect: deny

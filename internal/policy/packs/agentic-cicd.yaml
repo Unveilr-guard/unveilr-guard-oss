@@ -1,0 +1,12 @@
+apiVersion: guard.unveilr.ai/v1alpha1
+kind: Policy
+metadata:
+  name: agentic-cicd
+  description: Deny workflow and release tools in a mediated CI agent. GitHub itself is not mediated by this pack.
+spec:
+  rules:
+    - id: deny-release
+      description: Release publication tools are denied.
+      match:
+        action.name: [release_publish, workflow_dispatch, package_publish]
+      effect: deny

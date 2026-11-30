@@ -20,6 +20,9 @@ const (
 	KindEvidenceEvent = "EvidenceEvent"
 	KindFinding       = "Finding"
 	KindPolicy        = "Policy"
+	KindAgentIdentity = "AgentIdentity"
+	KindDiscovery     = "DiscoveryResult"
+	KindAttestation   = "RuntimeAttestation"
 )
 
 // ActionIntent is an operation an agent is preparing to perform, normalised by

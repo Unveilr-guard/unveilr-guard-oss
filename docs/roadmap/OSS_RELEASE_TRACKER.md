@@ -1,0 +1,68 @@
+# OSS release tracker
+
+Updated for the local candidate `0.9.0-rc.1`. This is an evidence log, not a release announcement.
+
+## Product boundary
+
+| Tree | Role |
+|---|---|
+| `unveilr-guard-oss` (this repo) | AGPL local CLI: discovery, scan, policy, stdio MCP proxy, evidence, benchmark |
+| `unveilr-guard` | Proprietary control plane, gateway, console, and commercial docs site |
+
+Local commands do not require `UNVEILR_API_TOKEN`. Enterprise decisioning runs only when `--server` and a token are both set.
+
+## Capability evidence
+
+| Capability | Status | Evidence |
+|---|---|---|
+| Agent presence discovery | Implemented, host-dependent | `internal/discovery/agent`, `go test ./internal/discovery/agent` |
+| MCP config discovery | Implemented | `internal/discovery/mcp` |
+| Repository content rules (`SEC-*`, `PI-*`) | Implemented | `internal/scanner/detect`, `cmd/unveilr/inspect_test.go` |
+| Repository authority rules (`UVR-*` marked implemented in the catalog) | Implemented as static indicators | `internal/scanner/repo`, `scan_test.go` |
+| Catalog rules still marked `planned` | Not advertised as detectors | `docs/findings/catalog.yaml` |
+| Local policy allow/deny/warn | Implemented | `internal/policy/evaluator`, conformance fixtures |
+| Unsupported effects | Fail closed in the proxy | `proxy.go` `SupportedLocally` |
+| stdio MCP proxy | Implemented | `internal/adapters/mcp`, denied call is not written to the child |
+| Other MCP transports | Not implemented | Documented limitation |
+| Task authorization | Implemented, operator-supplied | `internal/taskauth` |
+| Session sequence rules | Implemented for mediated history | `task_test.go` |
+| Authority diff | Implemented for two local trees | `internal/authority` |
+| AI-BOM | Implemented, not a CycloneDX claim | `internal/aibom` |
+| Evidence hash chain | Implemented, local tamper-evidence | `internal/evidence` |
+| Independent attestation | Absent | Ledger verification does not contact a witness |
+| UAAB reference adapter | Implemented | `internal/benchmark` |
+| Competitive benchmark scores | Not produced | No other product was measured |
+| IDE hooks for Claude, Cursor, Copilot | Not in this repo | Discovery only |
+| Public website deploy | Not done | Site source is outside this repo; no publish authorization |
+| Signed release artifacts | Not published | Workflow builds on dispatch and uploads CI artifacts only |
+| Independent usability test | Pending | No external participants |
+
+## Tests recorded with this candidate
+
+Command: `go test -count=1 ./...`
+
+Result: pass, exit 0, on this workstation. Not a multi-OS live agent test.
+
+## Release gates
+
+| Gate | State |
+|---|---|
+| G1 Architecture documented | Met in `docs/architecture/OSS_ARCHITECTURE.md` |
+| G2 Advertised local commands exist | Met for the README command list |
+| G3 Deterministic policy | Met by evaluator tests and conformance fixtures |
+| G4 Destination not invoked on deny | Met for stdio `tools/call` bytes in `proxy_test.go` |
+| G5 Install from a verified published artifact | Not met. Source install only |
+| G6 IDE integrations independently reproduced | Not met |
+| G7 Task and session controls | Met in unit tests. Proxy identity is operator-declared |
+| G8 CI authority review | Met as a local diff and an example workflow. Not a live GitHub check |
+| G9 Evidence verify | Met locally. Not independent verification |
+| G10 Public scenarios | 20 executable cases in `internal/scenarios` |
+| G11 Benchmark reproducibility | Reference adapter only |
+| G12 Security review | Targeted tests added. No external audit |
+| G13 Docs examples | Command names match the CLI. Not executed on a clean VM |
+| G14 Release artifacts | Not published |
+| G15 OSS/Enterprise boundary | Proprietary modules are not imported. `make license-check` remains the CI check |
+| G16 Independent usability | Pending |
+| G17 Maintainer release authorization | Pending |
+
+v1.0.0 is therefore not claimed.

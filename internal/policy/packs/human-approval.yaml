@@ -1,0 +1,14 @@
+apiVersion: guard.unveilr.ai/v1alpha1
+kind: Policy
+metadata:
+  name: human-approval
+  description: >
+    Requests an approval effect the local engine cannot carry out.
+    The proxy fail-closes it. This pack does not show a prompt or record a human decision.
+spec:
+  rules:
+    - id: hold-consequential
+      description: Consequential tool names require an approval capability this binary does not have.
+      match:
+        action.name: [deploy, delete_file, terraform_apply, shell]
+      effect: require_approval

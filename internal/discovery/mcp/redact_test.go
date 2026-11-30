@@ -4,9 +4,75 @@
 package mcp
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
+
+const redactionContractSHA256 = "e2d6d1200292b3642a309f95d9625d7d65e555f230eb01579055c6d84ea84230"
+
+type redactionContractCase struct {
+	Name  string   `json:"name"`
+	Input []string `json:"input"`
+	Want  []string `json:"want"`
+}
+
+type redactionURLContractCase struct {
+	Name  string `json:"name"`
+	Input string `json:"input"`
+	Want  string `json:"want"`
+}
+
+type redactionContract struct {
+	SchemaVersion int                        `json:"schemaVersion"`
+	Redacted      string                     `json:"redacted"`
+	Arguments     []redactionContractCase    `json:"argumentCases"`
+	URLs          []redactionURLContractCase `json:"urlCases"`
+}
+
+func loadRedactionContract(t *testing.T) redactionContract {
+	t.Helper()
+	path := filepath.Join("..", "..", "..", "conformance", "discovery-redaction.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read redaction contract: %v", err)
+	}
+	sum := sha256.Sum256(raw)
+	if got := hex.EncodeToString(sum[:]); got != redactionContractSHA256 {
+		t.Fatalf("redaction contract changed without synchronizing every distribution: got %s", got)
+	}
+	var contract redactionContract
+	if err := json.Unmarshal(raw, &contract); err != nil {
+		t.Fatalf("decode redaction contract: %v", err)
+	}
+	if contract.SchemaVersion != 1 || contract.Redacted != redacted {
+		t.Fatalf("unsupported redaction contract: version=%d marker=%q", contract.SchemaVersion, contract.Redacted)
+	}
+	return contract
+}
+
+func TestDiscoveryRedactionContract(t *testing.T) {
+	contract := loadRedactionContract(t)
+	for _, tc := range contract.Arguments {
+		t.Run("args/"+tc.Name, func(t *testing.T) {
+			if got := redactArgs(tc.Input); !reflect.DeepEqual(got, tc.Want) {
+				t.Fatalf("got %q, want %q", got, tc.Want)
+			}
+		})
+	}
+	for _, tc := range contract.URLs {
+		t.Run("url/"+tc.Name, func(t *testing.T) {
+			if got := redactURL(tc.Input); got != tc.Want {
+				t.Fatalf("got %q, want %q", got, tc.Want)
+			}
+		})
+	}
+}
 
 // Found live: a real Cursor config on a real machine produced
 // `--figma-api-key=figd_…` verbatim in `unveilr-shield scan --json`, in

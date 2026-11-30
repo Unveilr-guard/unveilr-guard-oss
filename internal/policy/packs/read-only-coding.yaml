@@ -1,0 +1,12 @@
+apiVersion: guard.unveilr.ai/v1alpha1
+kind: Policy
+metadata:
+  name: read-only-coding
+  description: Deny mutating tool names. Allow is the engine default for everything else and is not a sandbox.
+spec:
+  rules:
+    - id: deny-mutation
+      description: Coding agent may not call write, delete, or shell tools through the proxy.
+      match:
+        action.name: [write_file, delete_file, shell, bash, exec]
+      effect: deny

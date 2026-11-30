@@ -13,8 +13,8 @@
     "timestamp": { "type": "string", "format": "date-time" },
 
     "effect": {
-      "description": "Ordered by increasing restriction. Combination is forbid-overrides: the most restrictive matching effect wins, so adding a policy can never widen access. This ordering mirrors the enterprise policy engine exactly.",
-      "enum": ["allow", "redact", "sanitize", "scoped_token", "require_approval", "step_up", "deny"]
+      "description": "The enterprise effects are ordered by increasing restriction and use forbid-overrides, so adding a policy can never widen access. 'warn' is a local-only, non-blocking effect and is deliberately outside that precedence order.",
+      "enum": ["allow", "warn", "redact", "sanitize", "scoped_token", "require_approval", "step_up", "deny"]
     },
 
     "supportedLocally": {

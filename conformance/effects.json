@@ -1,5 +1,5 @@
 {
-  "$comment": "Cross-engine conformance fixtures for effect combination. SOURCE OF TRUTH: github.com/unveilr/unveilr-guard/conformance/effects.json. Vendored copies elsewhere MUST be byte-identical; each runner asserts the sha256 in README.md.",
+  "$comment": "Cross-engine conformance fixtures for effect combination. SOURCE OF TRUTH: go.unveilr.ai/guard/conformance/effects.json. Vendored copies elsewhere MUST be byte-identical; each runner asserts the sha256 in README.md.",
   "version": 1,
   "precedence": [
     "allow",

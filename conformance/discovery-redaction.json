@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "redacted": "[REDACTED]",
+  "argumentCases": [
+    {
+      "name": "named flag with equals",
+      "input": ["-y", "figma-developer-mcp", "--figma-api-key=figd_ExampleNotARealKey00000000"],
+      "want": ["-y", "figma-developer-mcp", "--figma-api-key=[REDACTED]"]
+    },
+    {
+      "name": "named flag with separate value",
+      "input": ["--api-key", "sk-example-not-a-real-key-000000"],
+      "want": ["--api-key", "[REDACTED]"]
+    },
+    {
+      "name": "environment assignment",
+      "input": ["FIGMA_API_KEY=figd_ExampleNotARealKey00000000"],
+      "want": ["FIGMA_API_KEY=[REDACTED]"]
+    },
+    {
+      "name": "named password without a known prefix",
+      "input": ["--password=synthetic-password-value"],
+      "want": ["--password=[REDACTED]"]
+    },
+    {
+      "name": "bare credential-shaped value",
+      "input": ["AKIAIOSFODNN7EXAMPLE"],
+      "want": ["[REDACTED]"]
+    },
+    {
+      "name": "authorization header as separate value",
+      "input": ["--header", "Authorization: Bearer synthetic-opaque-credential"],
+      "want": ["--header", "[REDACTED]"]
+    },
+    {
+      "name": "authorization header with equals",
+      "input": ["--header=Authorization: Bearer synthetic-opaque-credential"],
+      "want": ["--header=[REDACTED]"]
+    },
+    {
+      "name": "ordinary arguments survive",
+      "input": ["-y", "@modelcontextprotocol/server-filesystem", "/workspace", "--verbose", "--port=8811"],
+      "want": ["-y", "@modelcontextprotocol/server-filesystem", "/workspace", "--verbose", "--port=8811"]
+    }
+  ],
+  "urlCases": [
+    {
+      "name": "userinfo",
+      "input": "https://user:synthetic-password@mcp.example.com/mcp",
+      "want": "https://%5BREDACTED%5D@mcp.example.com/mcp"
+    },
+    {
+      "name": "named credential query parameter",
+      "input": "https://mcp.example.com/mcp?api_key=sk-example-not-a-real-key-000000&region=us",
+      "want": "https://mcp.example.com/mcp?api_key=%5BREDACTED%5D&region=us"
+    },
+    {
+      "name": "credential-shaped query value",
+      "input": "https://mcp.example.com/mcp?region=us&session=sk-example-not-a-real-key-000000",
+      "want": "https://mcp.example.com/mcp?region=us&session=%5BREDACTED%5D"
+    },
+    {
+      "name": "ordinary URL survives",
+      "input": "https://mcp.example.com/mcp?region=us",
+      "want": "https://mcp.example.com/mcp?region=us"
+    },
+    {
+      "name": "empty stdio URL survives",
+      "input": "",
+      "want": ""
+    }
+  ]
+}

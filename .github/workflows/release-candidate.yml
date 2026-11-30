@@ -1,0 +1,38 @@
+# Builds release-candidate binaries and uploads them as workflow artifacts.
+# It does not create a GitHub Release, tag, or public download.
+name: release-candidate
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { goos: linux, goarch: amd64 }
+          - { goos: linux, goarch: arm64 }
+          - { goos: darwin, goarch: amd64 }
+          - { goos: darwin, goarch: arm64 }
+          - { goos: windows, goarch: amd64 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+      - name: Build
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          ext=""
+          if [ "$GOOS" = "windows" ]; then ext=".exe"; fi
+          name="unveilr_${GOOS}_${GOARCH}${ext}"
+          go build -ldflags "-X go.unveilr.ai/guard/internal/version.Version=0.9.0-rc.1" -o "$name" ./cmd/unveilr
+          sha256sum "$name" > "$name.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unveilr-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: unveilr_*

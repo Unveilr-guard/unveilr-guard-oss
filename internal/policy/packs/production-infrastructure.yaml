@@ -1,0 +1,12 @@
+apiVersion: guard.unveilr.ai/v1alpha1
+kind: Policy
+metadata:
+  name: production-infrastructure
+  description: Deny infrastructure mutation tool names. Cloud APIs called outside the proxy are not covered.
+spec:
+  rules:
+    - id: deny-infra
+      description: Production infrastructure tools are denied.
+      match:
+        action.name: [terraform_apply, kubectl, cloudformation_deploy, iam_passrole]
+      effect: deny

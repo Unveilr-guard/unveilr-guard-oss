@@ -1,0 +1,13 @@
+name: Feature request
+description: A local capability that stays useful without an account
+body:
+  - type: textarea
+    attributes:
+      label: Problem
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What should change
+    validations:
+      required: true

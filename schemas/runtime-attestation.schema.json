@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://guard.unveilr.ai/schemas/v1alpha1/runtime-attestation.schema.json",
+  "title": "RuntimeAttestation",
+  "description": "Self-reported standing authority visible to a running agent process. Names and sources only; secret values are prohibited.",
+  "type": "object",
+  "required": ["apiVersion", "kind", "observedAt", "standing", "sources", "providers"],
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": { "const": "guard.unveilr.ai/v1alpha1" },
+    "kind": { "const": "RuntimeAttestation" },
+    "observedAt": { "type": "string", "format": "date-time" },
+    "standing": { "type": "boolean" },
+    "sources": {
+      "type": "array",
+      "maxItems": 100,
+      "items": { "type": "string", "pattern": "^(env:|file:|workload:|unknown:).+" }
+    },
+    "providers": {
+      "type": "array",
+      "maxItems": 100,
+      "items": { "type": "string", "minLength": 1 }
+    }
+  }
+}

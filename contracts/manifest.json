@@ -1,0 +1,26 @@
+{
+  "contractVersion": 1,
+  "apiVersion": "guard.unveilr.ai/v1alpha1",
+  "releaseFamily": "unveilr",
+  "primaryBinary": "unveilr",
+  "commandSurface": {
+    "repository": ["repo scan"],
+    "mcp": ["mcp discover", "mcp register", "mcp proxy", "mcp status"],
+    "shared": ["policy test", "policy validate", "policy explain", "policy init", "evidence verify", "evidence list", "bom", "authority diff", "task check", "benchmark run", "demo", "doctor"],
+    "enterpriseUnlock": ["mcp register", "mcp proxy --server", "policy test --remote"]
+  },
+  "legacyAliasesSupportedThrough": "0.x",
+  "schemas": [
+    "agent-identity.schema.json",
+    "action-intent.schema.json",
+    "policy.schema.json",
+    "decision.schema.json",
+    "discovery-result.schema.json",
+    "runtime-attestation.schema.json",
+    "evidence-event.schema.json"
+  ],
+  "securityContracts": [
+    "conformance/effects.json",
+    "conformance/discovery-redaction.json"
+  ]
+}

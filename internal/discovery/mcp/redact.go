@@ -37,6 +37,15 @@ var secretFlagName = regexp.MustCompile(`(?i)(api[_-]?key|token|secret|password|
 // argument, or a vendor prefix we recognise on sight).
 var secretValueShape = regexp.MustCompile(`^(sk-|pk_live_|gh[pousr]_|figd_|xox[baprs]-|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})`)
 
+// HTTP authorization headers are credential-bearing even when the opaque
+// value has no vendor-specific prefix. MCP configs commonly express these as
+// `--header "Authorization: Bearer ..."`.
+var secretHeaderValue = regexp.MustCompile(`(?i)^\s*(authorization|proxy-authorization|x-api-key|api-key)\s*[:=]|^\s*bearer\s+\S+`)
+
+func secretValue(s string) bool {
+	return secretValueShape.MatchString(s) || secretHeaderValue.MatchString(s)
+}
+
 // redactArgs returns a copy of args with credential-shaped values replaced.
 // It never mutates the input, so the caller can still hold the real slice
 // where that is legitimate (the proxy adapter execs the real, un-redacted
@@ -47,7 +56,7 @@ func redactArgs(args []string) []string {
 
 	for i, a := range out {
 		if key, val, ok := splitFlagValue(a); ok {
-			if secretFlagName.MatchString(key) || secretValueShape.MatchString(val) {
+			if secretFlagName.MatchString(key) || secretValue(val) {
 				out[i] = key + "=" + redacted
 			}
 			continue
@@ -60,7 +69,7 @@ func redactArgs(args []string) []string {
 			out[i+1] = redacted
 			continue
 		}
-		if secretValueShape.MatchString(a) {
+		if secretValue(a) {
 			out[i] = redacted
 		}
 	}
@@ -104,7 +113,7 @@ func redactURL(raw string) string {
 				continue
 			}
 			for i, v := range vs {
-				if secretValueShape.MatchString(v) {
+				if secretValue(v) {
 					vs[i] = redacted
 				}
 			}

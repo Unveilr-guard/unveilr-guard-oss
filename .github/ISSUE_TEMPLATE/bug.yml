@@ -1,0 +1,16 @@
+name: Bug
+description: A defect in local Guard behavior
+body:
+  - type: textarea
+    attributes:
+      label: What happened
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: unveilr version
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Command and redacted output

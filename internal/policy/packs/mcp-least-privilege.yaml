@@ -1,0 +1,13 @@
+apiVersion: guard.unveilr.ai/v1alpha1
+kind: Policy
+metadata:
+  name: mcp-least-privilege
+  description: Deny high-privilege MCP tool names. Unlisted tools stay at the engine default.
+spec:
+  rules:
+    - id: deny-admin-tools
+      description: Administrative MCP tools are denied.
+      match:
+        action.type: mcp.tool
+        action.name: [shell, bash, exec, delete_file, iam_passrole]
+      effect: deny

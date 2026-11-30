@@ -13,12 +13,17 @@ dangerous supported actions before they run.
 
 ```console
 $ unveilr discover              # what agents and MCP servers exist on this machine
-$ unveilr .                     # what AI-SDLC risk is in this repository
-$ unveilr proxy --server <id> -- <command>   # shield a local MCP server
+$ unveilr repo scan .           # what AI-SDLC risk is in this repository
+$ unveilr demo                  # safe offline discover → block → evidence tour
+$ unveilr bom .                 # agent bill of materials
+$ unveilr policy init read-only-coding
+$ unveilr mcp proxy --policy guard.yaml -- <command> # shield a local MCP server
 ```
 
-Open source, AGPL-3.0-only. Works entirely offline — no account, no telemetry,
-nothing leaves your machine unless you ask it to.
+Open source, AGPL-3.0-only. Discovery, repository scanning, local policy,
+enforcement and evidence work offline — no account and no telemetry. Online
+Enterprise commands are explicit, authenticated, and never run from a local
+workflow unless you select them.
 
 ---
 
@@ -40,40 +45,51 @@ the action.
 
 ## Status
 
-**Pre-1.0.** Schemas are versioned `v1alpha1` and may change before 1.0; breaking
-changes are documented. See [ROADMAP.md](ROADMAP.md).
+**Release candidate, not v1.0.0.** Schemas are versioned `v1alpha1`. The local
+commands below run without an account. Stable v1.0.0 is blocked on independent
+usability testing and maintainer release authorization. See
+[docs/release/RELEASE_READINESS.md](docs/release/RELEASE_READINESS.md).
 
 ## Install
 
 ```bash
-# build from source
-go install go.unveilr.ai/guard/cmd/unveilr@latest
+# this checkout. `go install go.unveilr.ai/guard/cmd/unveilr@latest` follows a
+# published tag, and this release candidate is not a tag.
+make build
+./bin/unveilr version
+```
+
+Then run the zero-risk tour. It evaluates a simulated MCP credential-file read
+through the real local policy path, blocks it, and verifies the resulting local
+evidence. It never executes the request or opens the named file.
+
+```console
+unveilr demo
 ```
 
 ## What it does
 
-### Discover (`unveilr discover`)
+### Discover (`unveilr discover`, also `unveilr mcp discover`)
 
 Fingerprints locally-installed coding agents (Claude Code, Claude Desktop,
 Cursor, GitHub Copilot — presence evidence only) and finds locally-configured
 MCP servers across those same clients plus project `.mcp.json`.
 
-**Credential values are never read, printed, logged or stored.** Any
+**Credential values are never returned, printed, logged or stored.** Any
 credential-shaped value in a server's arguments or URL is replaced with
 `[REDACTED]` before it leaves the process — the flag or parameter name
 survives ("this server holds an API key" is the useful signal), only the
 value is stripped.
 
-### Inspect (`unveilr <path>`)
+### Inspect (`unveilr repo scan <path>`)
 
 Runs detectors over a repository and reports findings — secrets, prompt
 injection, command/SQL injection, path traversal, PII — with a stable rule ID,
-severity, and the message that explains it. The bare, unqualified invocation:
-this is the product's headline capability, not one action among several, and
-`scan` was already the name for agent/MCP-server discovery above.
+severity, and the message that explains it. The explicit namespace keeps a
+repository scan distinct from MCP discovery for humans and automation.
 
 ```console
-$ unveilr . --fail-on high
+$ unveilr repo scan . --fail-on high
 1 finding(s) across 12 file(s) scanned under . (risk score 40/100):
 
   CRITICAL SEC-AWS  AWS access key id
@@ -85,7 +101,7 @@ non-zero at or above the threshold; default `critical`).
 
 [docs/findings/catalog.yaml](docs/findings/catalog.yaml) documents 29 rules
 under `UVR-XXXX` IDs — that catalogue is the target shape, not the shipped
-one: the detector currently implements 11 rules under a different scheme
+one: the detector currently implements 12 rules under a different scheme
 entirely (`SEC-AWS`, `PI-001`, `CI-002`, …, see
 [internal/scanner/detect/detect.go](internal/scanner/detect/detect.go)).
 Neither the ID format nor the coverage match yet.
@@ -106,16 +122,42 @@ Policies are YAML, evaluated deterministically:
 apiVersion: guard.unveilr.ai/v1alpha1
 kind: Policy
 metadata:
-  name: protect-production
+  name: protect-local-files
 spec:
   rules:
-    - id: protect-iam
-      description: Agents may not perform dangerous IAM changes.
+    - id: protect-file-tools
+      description: This MCP server may not expose file-read tools.
       match:
-        action.provider: aws
-        action.name: [iam:PassRole, iam:AttachRolePolicy, iam:PutRolePolicy]
+        action.type: mcp.tool
+        action.name: [read_file, read_multiple_files]
       effect: deny
 ```
+
+Save that document as `guard.yaml`, test it without executing anything, then
+place the proxy in front of a stdio MCP server:
+
+```console
+unveilr policy test --policy guard.yaml --tool read_file
+unveilr mcp proxy --policy guard.yaml -- your-mcp-server
+```
+
+`--policy` accepts a file or directory and is repeatable. Without it, Unveilr
+loads configured policy paths, then existing `~/.unveilr/policy.yaml`,
+`~/.unveilr/policy.yml`, and `~/.unveilr/policies/`. With no policy, the proxy
+still applies its built-in filesystem allowlist and high-risk detector, and says
+clearly that no authored policy was loaded.
+
+Authoritative proxy decisions are written to a private, hash-chained local
+ledger; an append failure is surfaced on stderr. Raw tool arguments are omitted
+from persisted evidence. Verify the retained chain at any time:
+
+```console
+unveilr evidence verify
+```
+
+Local mode makes no network calls. Supplying both `--server <enterprise-id>` and
+`UNVEILR_API_TOKEN` explicitly adds central Enterprise decisioning; when that
+mode is selected, loss of the control plane fails closed.
 
 ## Limitations
 
@@ -164,12 +206,13 @@ The split is organisational scope, not artificial crippling.
 
 ## Privacy
 
-- Everything works offline.
-- **Telemetry is off by default** (`telemetry.enabled: false`).
-- Cloud sync is explicit; `unveilr cloud sync --dry-run` shows exactly what would
-  be uploaded and what never will be.
+- Core local workflows work offline.
+- This build contains no product telemetry client.
+- Network access occurs only in explicit Enterprise workflows: `mcp register`,
+  `policy test --remote`, `mcp proxy --server`, and the connectivity portion of
+  `mcp status` when an API token is configured.
 - Secret values, source code, prompts, environment variable values and file
-  contents are never uploaded.
+  contents are not uploaded by local workflows.
 
 See [docs/privacy.md](docs/privacy.md).
 

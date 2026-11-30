@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 type Config struct {
@@ -16,13 +17,24 @@ type Config struct {
 	APIToken string `json:"apiToken"`
 	// FilesystemAllowlist restricts filesystem-tool path arguments locally.
 	FilesystemAllowlist []string `json:"filesystemAllowlist"`
+	// PolicyPaths contains local YAML policy files or directories. Empty means
+	// the CLI discovers ~/.unveilr/policy.y{a,}ml and ~/.unveilr/policies when
+	// they exist; it never downloads policy implicitly.
+	PolicyPaths []string `json:"policyPaths,omitempty"`
+	// EvidencePath is the append-only local hash-chain ledger.
+	EvidencePath string `json:"evidencePath,omitempty"`
 }
 
 func defaults() Config {
-	return Config{
+	c := Config{
 		SaaSURL:             "http://localhost:8080",
 		FilesystemAllowlist: []string{"/workspace", "/tmp", "./"},
+		EvidencePath:        filepath.Join(".unveilr", "evidence.jsonl"),
 	}
+	if home, err := os.UserHomeDir(); err == nil {
+		c.EvidencePath = filepath.Join(home, ".unveilr", "evidence.jsonl")
+	}
+	return c
 }
 
 // Load merges defaults <- config file <- environment variables.
@@ -42,7 +54,24 @@ func Load() Config {
 	if v := os.Getenv("UNVEILR_API_TOKEN"); v != "" {
 		c.APIToken = v
 	}
+	if v := os.Getenv("UNVEILR_POLICY_PATHS"); v != "" {
+		c.PolicyPaths = splitPaths(v)
+	}
+	if v := os.Getenv("UNVEILR_EVIDENCE_PATH"); v != "" {
+		c.EvidencePath = v
+	}
 	return c
+}
+
+func splitPaths(value string) []string {
+	parts := strings.Split(value, string(os.PathListSeparator))
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }
 
 // AuthHeaders returns the tenant-bound bearer token for control-plane calls.

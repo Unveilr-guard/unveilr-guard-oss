@@ -44,7 +44,8 @@ findings:
     title: Long-lived cloud credential available to agent
     category: identity
     severity: HIGH
-    status: planned
+    status: implemented
+    detector: repo/credential-material
     platformRule: SEC-AWS
     summary: >-
       A standing, non-expiring credential is resolvable by the agent. Unlike a
@@ -70,7 +71,8 @@ findings:
     title: Agent can execute unrestricted shell commands
     category: execution
     severity: HIGH
-    status: planned
+    status: implemented
+    detector: repo/remote-shell-pipe
 
   - id: UVR-1102
     title: Agent can execute against a production environment
@@ -177,13 +179,15 @@ findings:
     title: MCP server origin is untrusted or not verifiable
     category: supply-chain
     severity: MEDIUM
-    status: planned
+    status: implemented
+    detector: repo/unpinned-or-remote-mcp
 
   - id: UVR-1402
     title: Agent extension or plugin is not pinned
     category: supply-chain
     severity: MEDIUM
-    status: planned
+    status: implemented
+    detector: repo/floating-action-ref
 
   - id: UVR-1403
     title: Agent-accessible tool can install code from an untrusted source
@@ -203,14 +207,16 @@ findings:
     title: Agent can access sensitive SSH material
     category: filesystem
     severity: HIGH
-    status: planned
+    status: implemented
+    detector: repo/ssh-reference
     platformRule: SEC-PK
 
   - id: UVR-1503
     title: Agent can access cloud credential directories
     category: filesystem
     severity: HIGH
-    status: planned
+    status: implemented
+    detector: repo/cloud-credential-path
     summary: >-
       ~/.aws/credentials and equivalents are within the agent's reach. Distinct
       from UVR-1003: this is reachability, not a resolved credential.
@@ -223,7 +229,8 @@ findings:
     title: Prompt-injection pattern in agent-reachable content
     category: content
     severity: MEDIUM
-    status: planned
+    status: implemented
+    detector: repo/instruction-override
     platformRule: PI-001
 
   - id: UVR-1602
@@ -239,3 +246,13 @@ findings:
     severity: HIGH
     status: planned
     platformRule: EXF-001
+
+  - id: UVR-1701
+    title: GitHub workflow permission or trigger widens what untrusted code can do
+    category: cicd
+    severity: HIGH
+    status: implemented
+    detector: repo/workflow-authority
+    summary: >-
+      pull_request_target or write-all is declared in a workflow file.
+      This is a static declaration, not a live token.

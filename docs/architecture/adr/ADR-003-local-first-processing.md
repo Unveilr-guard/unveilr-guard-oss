@@ -13,9 +13,9 @@ exfiltrates by default will not be run.
 Everything works offline. Discovery, scanning, policy evaluation, explanation and
 local enforcement require no account and no network.
 
-- Telemetry **off** by default.
-- Cloud sync explicit, never implicit, with `--dry-run` showing exactly what
-  would leave the machine.
+- The OSS binary contains no product telemetry client.
+- Enterprise network operations are explicit commands or flags and require a
+  tenant-bound API token. There is no implicit cloud sync.
 - Secret **values** never leave the process, and never enter logs or evidence.
 
 ## Consequences

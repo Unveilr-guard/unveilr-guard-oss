@@ -1,0 +1,17 @@
+apiVersion: guard.unveilr.ai/v1alpha1
+kind: Policy
+metadata:
+  name: protect-local-files
+  description: Block high-risk file tools until their scope has been reviewed.
+spec:
+  rules:
+    - id: deny-unreviewed-file-read
+      description: File reads must use a narrower, reviewed policy.
+      match:
+        action.name: [read_file, read_multiple_files]
+      effect: deny
+    - id: deny-unreviewed-file-write
+      description: File writes must use a narrower, reviewed policy.
+      match:
+        action.name: [write_file, edit_file, create_directory]
+      effect: deny

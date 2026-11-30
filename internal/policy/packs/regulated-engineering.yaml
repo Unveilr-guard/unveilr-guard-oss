@@ -1,0 +1,12 @@
+apiVersion: guard.unveilr.ai/v1alpha1
+kind: Policy
+metadata:
+  name: regulated-engineering
+  description: Deny data-export tool names. This is a local name match, not a data-loss prevention system.
+spec:
+  rules:
+    - id: deny-export
+      description: Export tools are denied.
+      match:
+        action.name: [export_data, upload_file, http_post]
+      effect: deny

@@ -4,7 +4,7 @@
 GO      ?= go
 PKG     := ./...
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-LDFLAGS := -X github.com/unveilr/unveilr-guard/internal/version.Version=$(VERSION)
+LDFLAGS := -X go.unveilr.ai/guard/internal/version.Version=$(VERSION)
 
 .DEFAULT_GOAL := check
 
@@ -17,11 +17,14 @@ test: ## Run all tests with the race detector
 	$(GO) test -race $(PKG)
 
 .PHONY: conformance
-conformance: ## Cross-engine effect-combination conformance (see conformance/README.md)
-	# The whole package, not a -run filter: a name-based filter silently drops
-	# any test whose name stops matching, which is how a conformance suite
-	# quietly stops conforming.
-	$(GO) test -v -count=1 ./pkg/schema/
+conformance: ## Shared policy + discovery contracts (see conformance/README.md)
+	# Whole packages, not name filters: a renamed test must not silently drop a
+	# security contract from CI.
+	$(GO) test -v -count=1 ./pkg/schema/ ./internal/discovery/mcp/
+
+.PHONY: trust
+trust: conformance ## Release-blocking local product claims: offline policy, evidence, proxy, docs
+	$(GO) test -v -count=1 ./cmd/unveilr/ ./internal/adapters/mcp/ ./internal/evidence/ ./internal/policy/loader/
 
 .PHONY: fuzz
 fuzz: ## Short fuzz run over the offline detector

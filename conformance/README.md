@@ -3,7 +3,20 @@ SPDX-FileCopyrightText: 2026 <UNVEILR LEGAL ENTITY>
 SPDX-License-Identifier: AGPL-3.0-only
 -->
 
-# Cross-engine conformance
+# Cross-implementation conformance
+
+This directory is the source of truth for behavior shared by the OSS and
+enterprise distributions:
+
+- `effects.json` defines policy-effect precedence across the three policy
+  engines described below.
+- `discovery-redaction.json` defines which credential-bearing MCP arguments and
+  URLs may leave a discovery boundary. The OSS Go guard, enterprise Go Local
+  Shield, and enterprise Python SDK must all produce its exact outputs.
+
+Every credential-disclosure fix must first add or strengthen a contract case,
+then update all three runners in the same change set. An implementation-only
+fix is incomplete because it permits another distribution to stay vulnerable.
 
 Unveilr has **three** implementations of policy effect combination:
 
@@ -42,8 +55,9 @@ design decision, not a test.
 
 ## Source of truth and vendoring
 
-`effects.json` in **this repository** is the source of truth. The enterprise repo
-vendors a byte-identical copy and pins its SHA-256 in both runners:
+Both JSON contracts in **this repository** are the source of truth. The
+enterprise repo vendors byte-identical copies and pins their SHA-256 values in
+its runners. For `effects.json` the current hash is:
 
 ```
 2cca7dd5aeaebad4732ebdeb0802aeaaa5ee75fe40cb2125d05252afe9e181cf
@@ -52,6 +66,13 @@ vendors a byte-identical copy and pins its SHA-256 in both runners:
 To change the contract: edit it here, re-vendor, and update the pinned hash in
 the same commit. A drifting hash with an unchanged file means someone edited a
 vendored copy instead of the source — which is exactly how the contract forks.
+
+The local product promises are release-blocking too, but are not incorrectly
+described as cross-implementation equivalence. `make trust` runs this directory's
+shared contracts plus the offline policy/proxy, evidence-ledger, demo and README
+truth tests. OSS CI gives that suite its own named check. Enterprise's daily
+cross-repository workflow remains data-only and byte-compares the shared
+fixtures; it does not execute code fetched from another repository.
 
 ## Running it
 

@@ -1,4 +1,4 @@
-# ADR-009 — Telemetry is opt-in
+# ADR-009 — No product telemetry in the OSS binary
 
 **Status:** accepted · **Date:** 2026-08-08
 
@@ -9,16 +9,18 @@ would be disqualifying for the buyer this is aimed at.
 
 ## Decision
 
-`telemetry.enabled: false` by default. Enabling is an explicit command.
+The OSS binary contains no product telemetry client and no anonymous install
+identifier. Local workflows do not make analytics calls.
 
-If enabled, only privacy-preserving operational data: CLI version, command
-category, anonymous install ID, OS, success/failure, timing.
-
-Never collected: prompts, code, file paths, secrets, environment values, command
-arguments, or resource identifiers.
+Explicit Enterprise operations may send the documented governance payload to
+the configured tenant endpoint, authenticated by `UNVEILR_API_TOKEN`. That is
+product operation, not hidden analytics. Prompts, source files, environment
+values and credential secret values are excluded from local evidence and
+discovery uploads.
 
 ## Consequences
 
 - Adoption metrics are weaker. Accepted deliberately.
-- Any new telemetry field is a reviewable change against this ADR, not a
-  judgement call at the call site.
+- Adding telemetry requires a replacement ADR, an explicit user control, a
+  complete field-level disclosure, and tests proving local commands remain
+  network-silent by default.

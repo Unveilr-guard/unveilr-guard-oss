@@ -1,0 +1,12 @@
+apiVersion: guard.unveilr.ai/v1alpha1
+kind: Policy
+metadata:
+  name: local-repository
+  description: Deny tools that leave the local repository workflow. Direct process access is not covered.
+spec:
+  rules:
+    - id: deny-deploy
+      description: Deployment tools are outside local repository work.
+      match:
+        action.name: [deploy, kubectl, terraform_apply]
+      effect: deny

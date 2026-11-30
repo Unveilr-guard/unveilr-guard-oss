@@ -11,15 +11,15 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"go.unveilr.ai/guard/internal/scanner/detect"
+	"go.unveilr.ai/guard/internal/scanner/repo"
+	"go.unveilr.ai/guard/internal/scanner/suppress"
 )
 
-// unveilr <path> is the bare, unqualified invocation: no subcommand, because
-// this — scanning a repository for AI-SDLC findings — is the product's
-// headline capability, not one governance action among several. `unveilr
-// scan` was already taken by MCP server discovery before this existed, and
-// stays that way; see cmd/unveilr/main.go's package doc.
+// `unveilr repo scan <path>` is the canonical repository surface. The old bare
+// `unveilr <path>` invocation remains a v0.x compatibility alias in main.go.
 //
 // Excludes mirror apps/api/unveilr_api/scanning/walk.py in the enterprise
 // repo deliberately: scanning the same tree with either product should skip
@@ -49,7 +49,14 @@ var severityRank = map[string]int{"info": 0, "low": 1, "medium": 2, "high": 3, "
 
 type fileFinding struct {
 	detect.Finding
-	File string `json:"file"`
+	File         string `json:"file"`
+	Line         int    `json:"line,omitempty"`
+	Evidence     string `json:"evidence,omitempty"`
+	Remediation  string `json:"remediation,omitempty"`
+	Confidence   string `json:"confidence,omitempty"`
+	Limitations  string `json:"limitations,omitempty"`
+	Verification string `json:"verification,omitempty"`
+	FindingID    string `json:"findingId,omitempty"`
 }
 
 type inspectResult struct {
@@ -133,6 +140,31 @@ func runInspectScan(target string) (inspectResult, error) {
 		walkOne(target)
 	}
 	result.Score = maxScore
+	if info.IsDir() {
+		repoFindings, repoErr := repo.Scan(target)
+		if repoErr == nil {
+			sup, _ := suppress.Load(filepath.Join(target, ".unveilr-suppress.yaml"))
+			now := time.Now()
+			for _, f := range repoFindings {
+				if ok, _ := sup.Match(f.Rule, f.File, now); ok {
+					continue
+				}
+				// The content detector already reports credential material under
+				// SEC-* ids. Keep that result so one secret is one finding.
+				if f.Rule == "UVR-1003" || strings.Contains(f.Message, "Private key material") {
+					continue
+				}
+				result.Findings = append(result.Findings, fileFinding{
+					Finding: detect.Finding{
+						Category: "repository", Severity: f.Severity, Message: f.Message, Rule: f.Rule,
+					},
+					File: f.File, Line: f.Line, Evidence: f.Evidence, Remediation: f.Remediation,
+					Confidence: f.Confidence, Limitations: f.Limitations, Verification: f.Verification,
+					FindingID: f.ID,
+				})
+			}
+		}
+	}
 
 	sort.SliceStable(result.Findings, func(i, j int) bool {
 		ri, rj := severityRank[result.Findings[i].Severity], severityRank[result.Findings[j].Severity]
@@ -181,7 +213,11 @@ func printInspectHuman(r inspectResult) {
 		len(r.Findings), r.FilesScanned, r.Path, r.Score)
 	for _, f := range r.Findings {
 		fmt.Printf("  %-8s %-8s %s\n", strings.ToUpper(f.Severity), f.Rule, f.Message)
-		fmt.Printf("           %s\n\n", f.File)
+		fmt.Printf("           %s\n", f.File)
+		if f.Remediation != "" {
+			fmt.Printf("           fix: %s\n", f.Remediation)
+		}
+		fmt.Println()
 	}
 }
 
