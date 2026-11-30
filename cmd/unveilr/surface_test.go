@@ -6,6 +6,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +14,20 @@ import (
 	mcpdiscovery "go.unveilr.ai/guard/internal/discovery/mcp"
 	"go.unveilr.ai/guard/pkg/schema"
 )
+
+func TestPolicyInitWritesThePackWhenTheNameComesFirst(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "guard.yaml")
+	if got := cmdPolicyInit([]string{"read-only-coding", "-o", path}); got != 0 {
+		t.Fatalf("exit %d", got)
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), "name: read-only-coding") {
+		t.Fatalf("wrote %s", body)
+	}
+}
 
 func TestRepoNamespaceUsesTheExistingScanner(t *testing.T) {
 	dir := t.TempDir()

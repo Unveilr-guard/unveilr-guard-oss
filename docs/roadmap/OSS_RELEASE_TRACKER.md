@@ -59,7 +59,7 @@ Result: pass, exit 0, on this workstation. Not a multi-OS live agent test.
 | G10 Public scenarios | 20 executable cases in `internal/scenarios` |
 | G11 Benchmark reproducibility | Reference adapter only |
 | G12 Security review | Targeted tests added. No external audit |
-| G13 Docs examples | Command names match the CLI. Not executed on a clean VM |
+| G13 Docs examples | Local binary `7c1a287` ran demo, bom, policy init, and scan on this workstation. Not a clean VM. `policy init <pack> -o file` ignored `-o` until the follow-up fix |
 | G14 Release artifacts | Not published |
 | G15 OSS/Enterprise boundary | Proprietary modules are not imported. `make license-check` remains the CI check |
 | G16 Independent usability | Pending |

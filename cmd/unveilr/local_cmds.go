@@ -239,14 +239,22 @@ func cmdPolicyExplain(cfg config.Config, args []string) int {
 func cmdPolicyInit(args []string) int {
 	fs := flag.NewFlagSet("policy init", flag.ExitOnError)
 	out := fs.String("output", "", "write the pack to this file instead of stdout")
-	_ = fs.Parse(args)
-	if fs.NArg() == 0 || fs.Arg(0) == "list" {
+	short := fs.String("o", "", "alias for --output")
+	pack, flagArgs := splitPolicyInitArgs(args)
+	_ = fs.Parse(flagArgs)
+	if *out == "" {
+		out = short
+	}
+	if pack == "" && fs.NArg() > 0 {
+		pack = fs.Arg(0)
+	}
+	if pack == "" || pack == "list" {
 		for _, name := range packs.Names() {
 			fmt.Println(name)
 		}
 		return 0
 	}
-	body, err := packs.Read(fs.Arg(0))
+	body, err := packs.Read(pack)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "policy init: %v\n", err)
 		return 2
@@ -261,6 +269,28 @@ func cmdPolicyInit(args []string) int {
 	}
 	fmt.Fprintf(os.Stderr, "wrote %s\n", *out)
 	return 0
+}
+
+// splitPolicyInitArgs keeps flags working when the pack name comes first.
+// The standard flag parser stops at the first non-flag and would ignore -o.
+func splitPolicyInitArgs(args []string) (string, []string) {
+	var pack string
+	var flags []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if pack == "" && arg != "" && !strings.HasPrefix(arg, "-") {
+			pack = arg
+			continue
+		}
+		flags = append(flags, arg)
+		if arg == "-o" || arg == "--o" || arg == "--output" || arg == "-output" {
+			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				i++
+				flags = append(flags, args[i])
+			}
+		}
+	}
+	return pack, flags
 }
 
 func cmdEvidenceList(cfg config.Config, args []string) int {
