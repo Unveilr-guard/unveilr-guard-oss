@@ -16,6 +16,9 @@ Local commands do not require `UNVEILR_API_TOKEN`. Enterprise decisioning runs o
 | Capability | Status | Evidence |
 |---|---|---|
 | Agent presence discovery | Implemented, host-dependent | `internal/discovery/agent`, `go test ./internal/discovery/agent` |
+| Harness adapter registry and coverage (Claude Code, Codex, Cursor) | Unit tested, 2026-12-06. Vendor facts sourced per adapter. No hook installer, so coverage reports other tools' hooks | `internal/harness`, `unveilr harness discover\|coverage`, `docs/harnesses.md` |
+| Claude Code PreToolUse hook and installer | Live tested in Claude Code 2.1.150, 2026-12-06: a denied Bash call did not run, also under bypassPermissions; an allowed one did. Fails open below 2.1.295 | `internal/adapters/claudecode`, `internal/harness/install.go`, `unveilr runtime install\|status\|uninstall` |
+| Harness configuration rules (`UVR-18xx`) | Unit tested, 2026-12-06. Also picked up by `repo scan`, `bom` and `authority diff` | `internal/scanner/repo/harness.go`, `unveilr harness scan` |
 | MCP config discovery | Implemented | `internal/discovery/mcp` |
 | Repository content rules (`SEC-*`, `PI-*`) | Implemented | `internal/scanner/detect`, `cmd/unveilr/inspect_test.go` |
 | Repository authority rules (`UVR-*` marked implemented in the catalog) | Implemented as static indicators | `internal/scanner/repo`, `scan_test.go` |

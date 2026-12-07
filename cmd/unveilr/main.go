@@ -48,6 +48,17 @@ Usage:
   unveilr mcp status                    Show config + SaaS connectivity
   unveilr policy test --tool <name> [--policy FILE] [--args JSON]
   unveilr policy validate|explain|init
+  unveilr harness discover|coverage|scan [--project PATH] [--json]
+                                        Coding-agent harnesses (Claude Code, Codex,
+                                        Cursor): what is installed, what Unveilr
+                                        controls at each boundary, and risky settings
+  unveilr runtime install|status|uninstall [--scope user|project|managed]
+                                        Add, check or remove the Unveilr hook in
+                                        Claude Code settings. Uninstall restores the
+                                        original file when it is unchanged
+  unveilr hook claude-code [--mode enforce|observe] [--policy FILE]
+                                        The PreToolUse hook Claude Code runs. Exit 2
+                                        blocks the call; an allow prints nothing
   unveilr bom [--markdown] [path]       Write an agent bill of materials
   unveilr authority diff --baseline PATH --proposed PATH [--format json|markdown|sarif]
   unveilr task check --task FILE --tool NAME --session ID
@@ -101,6 +112,12 @@ func main() {
 		cmdPolicy(cfg, os.Args[2:])
 	case "bom":
 		os.Exit(cmdBOM(os.Args[2:]))
+	case "harness":
+		os.Exit(cmdHarness(os.Args[2:]))
+	case "hook":
+		os.Exit(cmdHook(cfg, os.Args[2:], os.Stdin, os.Stderr))
+	case "runtime":
+		os.Exit(cmdRuntime(os.Args[2:]))
 	case "authority":
 		os.Exit(cmdAuthority(os.Args[2:]))
 	case "task":

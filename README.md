@@ -16,6 +16,10 @@ $ unveilr discover              # what agents and MCP servers exist on this mach
 $ unveilr repo scan .           # what AI-SDLC risk is in this repository
 $ unveilr demo                  # safe offline discover → block → evidence tour
 $ unveilr bom .                 # agent bill of materials
+$ unveilr harness coverage      # what Claude Code, Codex and Cursor let Unveilr control here
+$ unveilr harness scan          # harness settings that let an agent act without asking
+$ unveilr runtime install --policy guard.yaml   # Claude Code hook that blocks what policy denies
+$ unveilr runtime uninstall     # put the settings file back as it was
 $ unveilr policy init read-only-coding
 $ unveilr mcp proxy --policy guard.yaml -- <command> # shield a local MCP server
 ```
