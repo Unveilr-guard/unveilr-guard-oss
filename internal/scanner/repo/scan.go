@@ -118,7 +118,16 @@ func scanFile(root, path string) []Finding {
 	if isInstruction(base) {
 		found = append(found, scanInstruction(rel, text)...)
 	}
+	if kind, scope := harnessKind(rel); kind != "" {
+		found = append(found, scanHarness(rel, kind, scope, text)...)
+	}
 	found = append(found, scanSecrets(rel, text)...)
+	return finish(found)
+}
+
+// finish gives every finding a stable id, redacted evidence, and the default
+// verification and limitation statements.
+func finish(found []Finding) []Finding {
 	for i := range found {
 		if found[i].ID == "" {
 			found[i].ID = stableID(found[i])

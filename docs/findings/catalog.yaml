@@ -256,3 +256,120 @@ findings:
     summary: >-
       pull_request_target or write-all is declared in a workflow file.
       This is a static declaration, not a live token.
+
+  # Harness configuration: what a coding agent's own settings let it do without
+  # asking, and which of its hooks give way when they fail. Each rule reads a
+  # documented key; the sources are listed per harness in internal/harness.
+  - id: UVR-1801
+    title: Claude Code runs every tool without asking (permissions.defaultMode = bypassPermissions)
+    category: harness
+    severity: HIGH
+    status: implemented
+    detector: repo/harness-config
+    summary: >-
+      Reported for user and managed settings only. Claude Code documents that
+      bypassPermissions does not take effect from project or local settings.
+
+  - id: UVR-1802
+    title: Claude Code may run any shell command without asking (bare Bash allow rule)
+    category: harness
+    severity: HIGH
+    status: implemented
+    detector: repo/harness-config
+
+  - id: UVR-1803
+    title: Claude Code starts every project MCP server without a prompt (enableAllProjectMcpServers)
+    category: harness
+    severity: MEDIUM
+    status: implemented
+    detector: repo/harness-config
+
+  - id: UVR-1804
+    title: Repository defines a Claude Code hook that runs a command on the developer's machine
+    category: harness
+    severity: MEDIUM
+    status: implemented
+    detector: repo/harness-config
+    summary: >-
+      Project hooks apply after the user trusts the workspace.
+
+  - id: UVR-1805
+    title: Claude Code PreToolUse or PermissionRequest hook fails open (no onFailure = block)
+    category: harness
+    severity: LOW
+    status: implemented
+    detector: repo/harness-config
+    summary: >-
+      Raised to MEDIUM when the hook calls Unveilr. onFailure needs Claude Code 2.1.295 or later.
+
+  - id: UVR-1809
+    title: Harness configuration cannot be parsed, so what it allows cannot be determined
+    category: harness
+    severity: LOW
+    status: implemented
+    detector: repo/harness-config
+
+  - id: UVR-1811
+    title: Codex runs commands with no sandbox (sandbox_mode = danger-full-access)
+    category: harness
+    severity: HIGH
+    status: implemented
+    detector: repo/harness-config
+
+  - id: UVR-1812
+    title: Codex never asks before running a command (approval_policy = never)
+    category: harness
+    severity: MEDIUM
+    status: implemented
+    detector: repo/harness-config
+
+  - id: UVR-1813
+    title: Codex runs commands with no sandbox and never asks first
+    category: harness
+    severity: CRITICAL
+    status: implemented
+    detector: repo/harness-config
+    summary: >-
+      Replaces UVR-1811 and UVR-1812 for a file that sets both.
+
+  - id: UVR-1814
+    title: Commands in Codex's workspace sandbox can reach the network
+    category: harness
+    severity: MEDIUM
+    status: implemented
+    detector: repo/harness-config
+
+  - id: UVR-1815
+    title: Repository defines Codex hooks that run commands on the developer's machine
+    category: harness
+    severity: LOW
+    status: implemented
+    detector: repo/harness-config
+    summary: >-
+      Codex runs a non-managed hook only after the user trusts its exact definition.
+
+  - id: UVR-1821
+    title: Repository defines a Cursor hook that runs a command on the developer's machine
+    category: harness
+    severity: MEDIUM
+    status: implemented
+    detector: repo/harness-config
+
+  - id: UVR-1822
+    title: Cursor permission hook fails open (no failClosed)
+    category: harness
+    severity: LOW
+    status: implemented
+    detector: repo/harness-config
+    summary: >-
+      Raised to MEDIUM when the hook calls Unveilr. Read from the hook
+      documentation cursor.com redirects to, which names the product Grok Build.
+
+  - id: UVR-1831
+    title: Cursor's agent CLI may run any shell command without asking (Shell(*) allow rule)
+    category: harness
+    severity: HIGH
+    status: implemented
+    detector: repo/harness-config
+    summary: >-
+      Format observed in an installed cursor-agent, not in published documentation.
