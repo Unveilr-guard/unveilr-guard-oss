@@ -11,7 +11,7 @@ import (
 
 func TestPacksAreValidPolicies(t *testing.T) {
 	names := Names()
-	if len(names) != 10 {
+	if len(names) != 11 {
 		t.Fatalf("packs = %v", names)
 	}
 	for _, name := range names {

@@ -205,3 +205,30 @@ func TestRootDirectoryNamedLikeASkipDirIsStillScanned(t *testing.T) {
 		t.Fatalf("root directory named like a skip-dir was not scanned: scanned=%d findings=%v", result.FilesScanned, result.Findings)
 	}
 }
+
+// A symbolic link inside the tree can point at a credentials file anywhere.
+// The walk does not follow it.
+func TestRunInspectScanDoesNotFollowSymlinksOutOfTheTree(t *testing.T) {
+	outside := t.TempDir()
+	write(t, outside, "credentials", "aws_access_key_id = AKIAIOSFODNN7EXAMPLE\n")
+	dir := t.TempDir()
+	write(t, dir, "README.md", "nothing here\n")
+	if err := os.Symlink(filepath.Join(outside, "credentials"), filepath.Join(dir, "creds")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "credentials"), filepath.Join(dir, ".unveilr-suppress.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	result, err := runInspectScan(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.FilesScanned != 1 {
+		t.Fatalf("filesScanned = %d, want 1: the link must not be read", result.FilesScanned)
+	}
+	for _, f := range result.Findings {
+		if f.Rule == "SEC-AWS" {
+			t.Fatalf("scanned through a symbolic link: %+v", f)
+		}
+	}
+}

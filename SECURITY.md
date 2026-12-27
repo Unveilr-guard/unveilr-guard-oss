@@ -4,8 +4,7 @@
 
 **Please do not open a public issue for a security problem.**
 
-Use **GitHub Private Vulnerability Reporting** on this repository
-(Security → Report a vulnerability), or email `<SECURITY CONTACT>`.
+Email **security@unveilr.ai**.
 
 ## What to include
 

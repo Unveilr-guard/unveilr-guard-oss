@@ -9,13 +9,37 @@ configuration.
 These commands require no account and make no intentional network request:
 
 - `unveilr demo`
+- `unveilr setup`, `unveilr runtime`, `unveilr hook`
 - `unveilr mcp discover`
 - `unveilr repo scan <path>`
 - `unveilr policy test` without `--remote`
 - `unveilr mcp proxy` without `--server`
 - `unveilr evidence verify`
+- `unveilr fixture`, `unveilr protect`, `unveilr verify`
 
-The OSS binary contains no product telemetry client.
+The OSS binary contains no product telemetry client. Nothing measures how many people
+install, scan or verify, and nothing is sent when they do.
+
+## Activation
+
+Activation is a local `VERIFICATION_PASSED` from `unveilr verify`: a protection was
+observed to deny a write and allow a read. Creating a fixture or applying a policy is not
+activation. Because there is no telemetry, completion rates and times are not collected;
+any future measurement needs a replacement for ADR-009, must be opt-in, and must record
+unsuccessful sessions alongside successful ones.
+
+`unveilr verify` starts only the server the fixture's `.mcp.json` names, and only after
+checking that the directory is a fixture. `unveilr repo scan` and `unveilr protect
+preview` start nothing. The exact files `repo scan` reads are listed in
+[the quickstart](quickstart.md#3-discover); nothing outside the scanned directory is read.
+
+## Local state written by protect
+
+`unveilr protect apply` writes the policy into the project's `.unveilr/policies/`, and
+keeps a copy of the previous `.mcp.json` and a record of the change in
+`~/.unveilr/runtime/` (mode `0600`). That record holds absolute paths and the server's
+real arguments, which may include credentials already in `.mcp.json`, because rollback
+needs them. Previews and findings show those arguments redacted.
 
 ## Explicit Enterprise workflows
 

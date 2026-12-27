@@ -94,10 +94,7 @@ func runtimeInstall(env harness.Env, state, root, scope, mode, failClosed, binar
 		return 2
 	}
 	if binary == "" {
-		exe, err := os.Executable()
-		if err == nil {
-			exe, err = filepath.EvalSymlinks(exe)
-		}
+		exe, err := binaryPath()
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "unveilr runtime install: cannot find this binary; pass --binary: %v\n", err)
 			return 1

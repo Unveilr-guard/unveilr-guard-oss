@@ -6,7 +6,12 @@
 package taskauth
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
+	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -67,7 +72,7 @@ type SessionPolicy struct {
 // Parse reads one task document.
 func Parse(data []byte) (Authorization, error) {
 	var a Authorization
-	if err := yaml.Unmarshal(data, &a); err != nil {
+	if err := decodeStrict(data, &a); err != nil {
 		return Authorization{}, err
 	}
 	if a.APIVersion != schema.APIVersion || a.Kind != "TaskAuthorization" {
@@ -87,17 +92,38 @@ func Parse(data []byte) (Authorization, error) {
 
 // ParseSession reads a session policy. An empty document is valid.
 func ParseSession(data []byte) (SessionPolicy, error) {
-	if len(strings.TrimSpace(string(data))) == 0 {
-		return SessionPolicy{}, nil
-	}
 	var p SessionPolicy
-	if err := yaml.Unmarshal(data, &p); err != nil {
+	if err := decodeStrict(data, &p); errors.Is(err, io.EOF) {
+		return SessionPolicy{}, nil
+	} else if err != nil {
 		return SessionPolicy{}, err
 	}
 	if p.Kind != "" && p.Kind != "SessionPolicy" {
 		return SessionPolicy{}, fmt.Errorf("kind must be SessionPolicy")
 	}
+	for _, rule := range p.Rules {
+		if len(rule.WhenSeen) == 0 || len(rule.Deny) == 0 {
+			return SessionPolicy{}, fmt.Errorf("session rule %q needs whenSeen and deny; without both it never denies", rule.ID)
+		}
+	}
 	return p, nil
+}
+
+// decodeStrict rejects unknown keys and extra documents. A misspelled limit would
+// otherwise be dropped, and the task would allow what its author meant to refuse.
+func decodeStrict(data []byte, into any) error {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(into); err != nil {
+		return err
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != nil && !errors.Is(err, io.EOF) {
+		return err
+	} else if extra != nil {
+		return errors.New("only one document per file is read")
+	}
+	return nil
 }
 
 // Tighten returns a deny decision when the task or session forbids an otherwise
@@ -135,7 +161,10 @@ func evaluate(task Authorization, intent schema.ActionIntent, history []string, 
 	if err != nil || !now.Before(exp) {
 		return CodeExpired, "task authorization is expired"
 	}
-	if intent.Agent.ID != "" && intent.Agent.ID != task.Spec.AgentID {
+	if intent.Agent.ID == "" {
+		return CodeMissing, "agent id is required when a task authorization is bound"
+	}
+	if intent.Agent.ID != task.Spec.AgentID {
 		return CodeAgentMismatch, "agent identity does not match the task authorization"
 	}
 	session, _ := contextString(intent, "sessionId")
@@ -153,14 +182,7 @@ func evaluate(task Authorization, intent schema.ActionIntent, history []string, 
 		return CodeCapabilityDenied, "action is outside the task capability set"
 	}
 	if len(task.Spec.Resources) > 0 {
-		resource := ""
-		if intent.Resource != nil {
-			resource = intent.Resource.ID
-		}
-		if path, ok := contextString(intent, "path"); ok {
-			resource = path
-		}
-		if resource == "" || !resourceAllowed(task.Spec.Resources, resource) {
+		if !resourcesAllowed(task.Spec.Resources, intent) {
 			return CodeResourceDenied, "resource is outside the task resource set"
 		}
 	}
@@ -194,11 +216,69 @@ func contains(list []string, want string) bool {
 	return false
 }
 
-func resourceAllowed(prefixes []string, resource string) bool {
-	for _, prefix := range prefixes {
-		if resource == prefix || strings.HasPrefix(resource, prefix) {
+// resourcesAllowed holds every path the action names to the task's scopes. An action
+// without a path passes only if a scope is exactly its resource id, because that id is
+// a name, such as an MCP server's, and not a place in a folder.
+func resourcesAllowed(scopes []string, intent schema.ActionIntent) bool {
+	paths, _ := intent.Context["paths"].([]string)
+	if p, ok := intent.Context["path"].(string); ok {
+		paths = append([]string{p}, paths...)
+	}
+	if len(paths) == 0 {
+		return intent.Resource != nil && intent.Resource.ID != "" && contains(scopes, intent.Resource.ID)
+	}
+	for _, p := range paths {
+		if !resourceAllowed(scopes, p) {
+			return false
+		}
+	}
+	return true
+}
+
+// resourceAllowed reports whether resource is one of the scopes or lies under one.
+// The comparison is on text: it does not resolve symbolic links.
+func resourceAllowed(scopes []string, resource string) bool {
+	res, ok := cleanResource(resource)
+	if !ok {
+		return false
+	}
+	for _, scope := range scopes {
+		// "notes/**" is a common way to write everything under notes.
+		base, ok := cleanResource(strings.TrimSuffix(scope, "/**"))
+		if !ok {
+			continue
+		}
+		switch {
+		case res == base:
+			return true
+		case base == ".":
+			if !leavesCurrentFolder(res) {
+				return true
+			}
+		case strings.HasPrefix(res, strings.TrimSuffix(base, "/")+"/"):
 			return true
 		}
 	}
 	return false
+}
+
+// leavesCurrentFolder is true for absolute paths and for the forms servers expand to one.
+func leavesCurrentFolder(p string) bool {
+	return strings.HasPrefix(p, "/") || strings.HasPrefix(p, "~") ||
+		strings.HasPrefix(strings.ToLower(p), "file:") || (len(p) > 1 && p[1] == ':')
+}
+
+// cleanResource normalizes a path for comparison. It refuses an empty value and any
+// ".." segment. Cleaning ".." away is not safe: "repo/link/../x" reads as "repo/x",
+// but the kernel follows link first and can end up outside repo.
+func cleanResource(value string) (string, bool) {
+	if value == "" {
+		return "", false
+	}
+	for _, segment := range strings.FieldsFunc(value, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if segment == ".." {
+			return "", false
+		}
+	}
+	return path.Clean(filepath.ToSlash(value)), true
 }

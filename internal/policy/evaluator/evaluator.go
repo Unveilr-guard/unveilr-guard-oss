@@ -236,6 +236,29 @@ func resolve(in schema.ActionIntent, path string) ([]string, bool) {
 		}
 	}
 
+	if path == "context.path" || path == "context.paths" {
+		// A call can name several files and spell one file several ways. A rule about a
+		// file must see all of them, whichever key its author used.
+		var all []string
+		for _, key := range []string{"path", "paths", "resolvedPaths"} {
+			switch v := in.Context[key].(type) {
+			case string:
+				all = append(all, v)
+			case []string:
+				all = append(all, v...)
+			}
+		}
+		return all, len(all) > 0
+	}
+	if path == "context.program" {
+		// The programs a command runs besides its first one: "ls; curl x" runs curl.
+		if all, ok := in.Context["programs"].([]string); ok && len(all) > 0 {
+			if first, ok := in.Context["program"].(string); ok {
+				all = append([]string{first}, all...)
+			}
+			return all, true
+		}
+	}
 	if key, ok := strings.CutPrefix(path, "context."); ok {
 		v, present := in.Context[key]
 		if !present {
@@ -243,6 +266,9 @@ func resolve(in schema.ActionIntent, path string) ([]string, bool) {
 		}
 		if s, isStr := v.(string); isStr {
 			return str(s)
+		}
+		if list, isList := v.([]string); isList {
+			return list, len(list) > 0
 		}
 		return str(fmt.Sprint(v))
 	}

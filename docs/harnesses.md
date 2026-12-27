@@ -67,9 +67,19 @@ Grok Build and documents the same `.cursor/hooks.json`, `.cursor/mcp.json` and `
 files. Confirm against your Cursor version. The `cursor-agent` permission file
 (`~/.cursor/cli-config.json`) was read from an installed copy, not from documentation.
 
+## Scanning harness configuration
+
+`unveilr harness scan` reads every harness configuration file discovery found: user, managed and,
+with `--project`, the repository's own. `--no-user` limits it to the repository, `--json` and
+`--sarif` (SARIF 2.1.0) are machine-readable, and `--fail-on` sets the CI gate as in
+`unveilr repo scan`. In SARIF a file under the home directory is written relative to a `HOME`
+base, so the report does not carry the user's absolute path. Each finding's stable id is its
+`partialFingerprints.unveilrFindingId/v1`.
+
 ## The Claude Code hook
 
-`unveilr runtime install` writes one PreToolUse entry, `matcher: "*"`, into Claude Code's user
+`unveilr setup` installs the default rules and this hook, and checks them. `unveilr runtime install` installs
+only the hook, with policies you name. It writes one PreToolUse entry, `matcher: "*"`, into Claude Code's user
 settings (or `--scope project`, or prints it for `--scope managed`). Claude Code then runs
 `unveilr hook claude-code` before every tool call.
 
@@ -92,8 +102,9 @@ Policies match these fields of a Claude Code tool call:
 | `action.type` | `shell.exec` (Bash), `fs.read` (Read, Glob, Grep, LS), `fs.write` (Write, Edit, MultiEdit, NotebookEdit), `mcp.tool`, `web.fetch`, `harness.tool` (anything else) |
 | `action.name` | The tool name, or the MCP tool's own name |
 | `resource.id`, `context.serverId` | The MCP server, for `mcp__<server>__<tool>` |
-| `context.program` | The first program a Bash command runs, after `VAR=value` prefixes. `sh -c 'curl …'` reports `sh`, so a policy that names programs should also deny shells it does not expect |
-| `context.path` | `file_path`, `notebook_path` or `path`, resolved against the session's directory |
+| `context.program` | Every program a command runs, including those after `;`, in `$(...)` and in `sh -c '...'` |
+| `context.risk` | What the call would do: `delete-outside-project`, `git-discard`, `git-overwrite-remote`, `disk-write`, `permissions-outside-project`, `database-drop`, `infrastructure-delete`, `credential-read`, `guard-change`, `unchecked-command`. Also set by the MCP proxy |
+| `context.path` | Every file the call names, resolved against the session's directory, and where links lead |
 | `context.url` | A web tool's `url` |
 
 Matching is exact. The ledger stores none of the tool's arguments.

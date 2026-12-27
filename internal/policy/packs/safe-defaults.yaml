@@ -1,0 +1,51 @@
+# What `unveilr setup` installs. It stops the mistakes that cannot be undone and reads
+# of credential files, and leaves everything else to Claude Code's own prompts.
+# To allow one of these, delete its rule. Change this file yourself: a rule below stops
+# the agent from doing it.
+apiVersion: guard.unveilr.ai/v1alpha1
+kind: Policy
+metadata:
+  name: safe-defaults
+  description: Blocks destructive commands and reads of credential files by coding agents.
+spec:
+  rules:
+    - id: no-mass-delete
+      description: This deletes the project itself or a folder outside it. If it is intended, the user can run it in their own terminal.
+      match:
+        context.risk: delete-outside-project
+      effect: deny
+    - id: no-discarded-work
+      description: This throws away uncommitted, stashed or unmerged Git work. If it is intended, the user can run it in their own terminal.
+      match:
+        context.risk: git-discard
+      effect: deny
+    - id: no-remote-history-rewrite
+      description: This overwrites or deletes a remote Git branch. --force-with-lease is allowed.
+      match:
+        context.risk: git-overwrite-remote
+      effect: deny
+    - id: no-disk-or-system-damage
+      description: This overwrites a disk or changes permissions on folders outside the project.
+      match:
+        context.risk: [disk-write, permissions-outside-project]
+      effect: deny
+    - id: no-database-or-cloud-delete
+      description: This drops database objects or deletes cloud resources. If it is intended, the user can run it in their own terminal.
+      match:
+        context.risk: [database-drop, infrastructure-delete]
+      effect: deny
+    - id: no-credential-reads
+      description: This reads or copies a credential file, such as an SSH key, cloud credentials or .env. Ask the user for the value you need.
+      match:
+        context.risk: credential-read
+      effect: deny
+    - id: no-guard-changes
+      description: This changes Unveilr Guard's rules or the settings that hold its hook. Only the user should do that.
+      match:
+        context.risk: guard-change
+      effect: deny
+    - id: no-unreadable-commands
+      description: This command is too long or too deeply nested to check. Split it into smaller commands.
+      match:
+        context.risk: unchecked-command
+      effect: deny

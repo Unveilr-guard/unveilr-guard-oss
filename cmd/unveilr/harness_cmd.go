@@ -14,15 +14,17 @@ import (
 	"time"
 
 	"go.unveilr.ai/guard/internal/harness"
+	"go.unveilr.ai/guard/internal/output/sarif"
 	"go.unveilr.ai/guard/internal/scanner/repo"
 	"go.unveilr.ai/guard/internal/scanner/suppress"
+	"go.unveilr.ai/guard/internal/version"
 )
 
 const harnessUsage = `usage: unveilr harness discover|coverage|scan [--project PATH] [--json]
   discover   Which coding-agent harnesses are here, their versions and configuration files
   coverage   What Unveilr can and does control at each boundary of each harness
   scan       Security findings in harness configuration (user, managed and project files)
-             [--no-user] [--fail-on info|low|medium|high|critical|none] (default critical)
+             [--no-user] [--sarif] [--fail-on info|low|medium|high|critical|none] (default critical)
   --no-exec  Do not run "<harness> --version" to read versions`
 
 // harnessScanKinds are the configuration kinds the scanner has rules for.
@@ -43,6 +45,7 @@ func cmdHarness(args []string) int {
 	noExec := fs.Bool("no-exec", false, "do not run <harness> --version")
 	noUser := fs.Bool("no-user", false, "scan: skip user and managed configuration")
 	failOn := fs.String("fail-on", "critical", "scan: exit 1 at or above this severity")
+	asSARIF := fs.Bool("sarif", false, "scan: output SARIF 2.1.0")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
@@ -59,7 +62,17 @@ func cmdHarness(args []string) int {
 	case "coverage":
 		return harnessCoverage(harness.Coverage(env, installations), *asJSON)
 	case "scan":
-		return harnessScan(root, installations, *noUser, *asJSON, *failOn)
+		if *asJSON && *asSARIF {
+			fmt.Fprintln(os.Stderr, "choose one of --json and --sarif")
+			return 2
+		}
+		format := "text"
+		if *asJSON {
+			format = "json"
+		} else if *asSARIF {
+			format = "sarif"
+		}
+		return harnessScan(root, installations, *noUser, format, *failOn)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown harness command %q\n%s\n", verb, harnessUsage)
 		return 2
@@ -137,7 +150,7 @@ type harnessScanResult struct {
 	Findings []repo.Finding  `json:"findings"`
 }
 
-func harnessScan(root string, installations []harness.Installation, noUser, asJSON bool, failOn string) int {
+func harnessScan(root string, installations []harness.Installation, noUser bool, format, failOn string) int {
 	if _, ok := severityRank[failOn]; !ok && failOn != "none" {
 		fmt.Fprintf(os.Stderr, "unveilr: unknown --fail-on value %q\n", failOn)
 		return 2
@@ -168,9 +181,17 @@ func harnessScan(root string, installations []harness.Installation, noUser, asJS
 		}
 		return result.Findings[i].File < result.Findings[j].File
 	})
-	if asJSON {
+	switch format {
+	case "json":
 		writeJSON(result)
-	} else {
+	case "sarif":
+		raw, err := sarif.Encode(sarif.Tool{Name: "unveilr-harness", Version: version.Version, InformationURI: "https://go.unveilr.ai/guard"}, result.Findings)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "sarif: %v\n", err)
+			return 2
+		}
+		fmt.Println(string(raw))
+	default:
 		if len(result.Findings) == 0 {
 			fmt.Printf("No findings in %d harness configuration file(s).\n", len(result.Files))
 		}

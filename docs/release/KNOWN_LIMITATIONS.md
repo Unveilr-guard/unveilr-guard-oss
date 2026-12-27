@@ -12,3 +12,25 @@
 - Benchmark numbers are the reference adapter only.
 - Windows is built in CI when the matrix includes it. It was not executed as a live agent integration here.
 - Policy packs do not mediate resources by themselves.
+- `unveilr verify` runs only against the bundled fixture server. On other servers a protection applied by `unveilr protect` is CONFIGURED, not verified.
+- `unveilr protect` recognizes two servers by their tool lists: the fixture and `@modelcontextprotocol/server-filesystem` 2.4.2. Other servers get no authority finding.
+- The agent named in proxy evidence is declared in `.mcp.json` (`--agent`). The stdio proxy cannot authenticate the process that started it.
+- Windows binaries are built but were never run.
+- Only the project `.mcp.json` is read and changed. Claude Code user and local scopes in `~/.claude.json` are not.
+- Claude Code was checked live in version 2.1.150 only, with the project server approved in `.claude/settings.local.json`. The interactive approval prompt was not exercised.
+- A policy file outside the project, named by a proxy wrap, is not read by `repo scan`. If only that file denies a tool, the finding stays open.
+- The filesystem allowlist checks the argument names `path`, `paths`, `file_path`, `filePath`, `notebook_path`, `directory`, `source`, and `destination`. A tool that names a file in any other argument is not held to it.
+- The proxy checks `tools/call` only. `resources/read` and `prompts/get` are forwarded without a decision.
+- Task `resources` compare path text and do not follow symbolic links. The filesystem allowlist does. A file can still be replaced between the check and the server's own read.
+- The proxy runs a call even if its evidence record could not be written.
+- `repo scan` skips files over 1 MB and files it cannot read, without listing them.
+- Policy files in subfolders of a policy directory are not loaded.
+- The detector blocks a call only when it matches several risky patterns. `rm -rf` alone does not reach the limit. The default rules from `unveilr setup` block it.
+- `context.risk` comes from reading the command. What a script or program does inside is not seen, and neither are shell aliases, functions or arrays. `rm -rf "$X"` with an unknown `$X` is allowed.
+- Credential files are found by name. A secret in a file with another name is not, and a recursive search such as `grep -r KEY .` can still print `.env`.
+- `unveilr setup` protects Claude Code only. Its check needs `sh`, so it fails on Windows without one.
+- An agent that can write files another way, such as from a script, can still edit Unveilr's rules. Managed settings owned by an administrator prevent that.
+- Claude Code joins server and tool names with `__`. A server whose own name contains `__` is split at the wrong place, so rules on its tool names do not match.
+- Every record verifies the whole evidence file, so calls slow down as it grows: about one second for 50,000 records on a laptop. A Claude Code version before 2.1.295 runs the tool if the hook reaches its 10-second limit.
+- `env` entries in `.mcp.json` reach the proxy. A project that sets `HOME` or an `UNVEILR_*` variable there changes which settings the proxy reads. `unveilr protect preview` does not show them.
+- A command named `unveilr` in `.mcp.json` is taken to be this program. The scan does not check that it is.

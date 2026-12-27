@@ -78,6 +78,14 @@ func claudeDesktopConfigPath() string {
 	}
 }
 
+// codexHome is where Codex keeps its configuration: CODEX_HOME, or ~/.codex.
+func codexHome(home string) string {
+	if dir := os.Getenv("CODEX_HOME"); dir != "" {
+		return dir
+	}
+	return filepath.Join(home, ".codex")
+}
+
 func checks() []check {
 	home, _ := os.UserHomeDir()
 	return []check{
@@ -85,6 +93,8 @@ func checks() []check {
 		{"claude-code", checkPath(filepath.Join(home, ".claude"))},
 		{"claude-desktop", checkPath(claudeDesktopConfigPath())},
 		{"cursor", checkPath(filepath.Join(home, ".cursor"))},
+		{"codex", checkBinary("codex")},
+		{"codex", checkPath(codexHome(home))},
 		{"github-copilot", checkGlob(filepath.Join(home, ".vscode", "extensions"), "github.copilot-*")},
 	}
 }

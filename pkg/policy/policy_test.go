@@ -103,6 +103,12 @@ func TestValidateCatchesTheMistakesThatWouldSilentlyWeakenAPolicy(t *testing.T) 
 			fatal: true,
 		},
 		{
+			name:  "empty match value",
+			mutch: func(s string) string { return strings.Replace(s, "action.name: iam:PassRole", "action.name: \"\"", 1) },
+			want:  "empty value",
+			fatal: true,
+		},
+		{
 			name:  "typo in a match path",
 			mutch: func(s string) string { return strings.Replace(s, "action.name:", "action.nmae:", 1) },
 			want:  "not a known ActionIntent path",

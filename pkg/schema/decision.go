@@ -58,6 +58,20 @@ func rank(e Effect) (int, bool) {
 // failing closed on something we do not understand is the only safe reading, and
 // silently skipping it would let a typo in a policy widen access.
 func MoreRestrictive(a, b Effect) Effect {
+	// Warn has no rank because it stops nothing, but it is known. Read as unknown it
+	// outranked a deny, so adding a warn rule let a denied call through.
+	if a == EffectWarn && b == EffectWarn {
+		return a
+	}
+	if a == EffectWarn {
+		a, b = b, a
+	}
+	if b == EffectWarn {
+		if a == EffectAllow {
+			return b
+		}
+		return a
+	}
 	ra, aok := rank(a)
 	rb, bok := rank(b)
 	switch {

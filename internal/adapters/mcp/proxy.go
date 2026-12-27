@@ -8,12 +8,15 @@ package mcp
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,7 +29,9 @@ import (
 	"go.unveilr.ai/guard/internal/config"
 	"go.unveilr.ai/guard/internal/evidence"
 	"go.unveilr.ai/guard/internal/policy/evaluator"
+	"go.unveilr.ai/guard/internal/risk"
 	"go.unveilr.ai/guard/internal/scanner/detect"
+	"go.unveilr.ai/guard/internal/toolpath"
 	"go.unveilr.ai/guard/internal/version"
 	"go.unveilr.ai/guard/pkg/policy"
 	"go.unveilr.ai/guard/pkg/schema"
@@ -48,6 +53,13 @@ type Proxy struct {
 	Mode string
 	// Tightener may only narrow a local allow. It runs before any forward.
 	Tightener func(intent schema.ActionIntent, decision schema.Decision) schema.Decision
+	// Name is the local name of the server this proxy fronts, such as its
+	// .mcp.json key. Evidence records it as the resource. It is ignored when an
+	// Enterprise server id is set.
+	Name string
+	// AgentID is the agent the configuration says uses this server. A stdio proxy
+	// cannot authenticate the process that started it, so this is declared, not attested.
+	AgentID string
 }
 
 // CallDecision is the safe, printable result of evaluating one tool call. It
@@ -106,9 +118,22 @@ func (p *Proxy) EvaluateToolCall(toolName string, args map[string]any) CallDecis
 	return CallDecision{Blocked: true, Code: code, Message: message}
 }
 
+// childEnv leaves out the control-plane token: it is for this proxy, and the server it
+// starts is third-party code.
+func childEnv(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, entry := range env {
+		if name, _, _ := strings.Cut(entry, "="); !strings.EqualFold(name, "UNVEILR_API_TOKEN") {
+			out = append(out, entry)
+		}
+	}
+	return out
+}
+
 // Run spawns the child MCP server and proxies stdio with enforcement.
 func (p *Proxy) Run(command string, args []string) error {
 	cmd := exec.Command(command, args...)
+	cmd.Env = childEnv(os.Environ())
 	childIn, err := cmd.StdinPipe()
 	if err != nil {
 		return err
@@ -157,25 +182,34 @@ func (p *Proxy) clientToChild(r io.Reader, childIn io.WriteCloser) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 1024*1024), 8*1024*1024)
 	for sc.Scan() {
-		line := sc.Bytes()
-		var msg map[string]any
-		if json.Unmarshal(line, &msg) != nil {
-			p.forward(childIn, line)
+		line := bytes.TrimSpace(sc.Bytes())
+		if len(line) == 0 {
 			continue
 		}
-		if msg["method"] == "tools/call" {
-			if blocked, errResp := p.enforce(msg); blocked {
-				if p.Mode == "observe" {
-					// Observe records the denial inside enforce and still forwards.
-					// This mode is visibility, not a control.
-					p.forward(childIn, line)
-					continue
-				}
-				p.writeJSON(errResp) // synthesize error to the client; do not forward
-				continue
-			}
+		msg, reason := readMessage(line)
+		blocked, errResp := reason != "", map[string]any(nil)
+		if blocked {
+			intent := p.intent("", nil)
+			p.record(intent, builtInDecision(intent, reason), schema.ExecutionBlocked, reason)
+			errResp = rpcError(msg["id"], -32600, "blocked: "+reason)
+		} else if msg["method"] == "tools/call" {
+			blocked, errResp = p.enforce(msg)
 		}
-		p.forward(childIn, line)
+		switch {
+		case blocked && p.Mode == "observe":
+			// Observe has recorded the denial and still forwards. This mode is
+			// visibility, not a control.
+			p.forward(childIn, line)
+		case blocked:
+			p.writeJSON(errResp) // synthesize error to the client; do not forward
+		default:
+			// The server gets the message as it was read here. In the original bytes a
+			// repeated key could mean one call to this proxy and another to the server.
+			p.forward(childIn, encode(msg))
+		}
+	}
+	if err := sc.Err(); err != nil {
+		fmt.Fprintf(os.Stderr, "[unveilr] stopped reading from the client: %v\n", err)
 	}
 }
 
@@ -189,27 +223,93 @@ func (p *Proxy) childToClient(childOut io.Reader) {
 	sc.Buffer(make([]byte, 1024*1024), 8*1024*1024)
 	for sc.Scan() {
 		line := sc.Bytes()
-		var msg map[string]any
-		if json.Unmarshal(line, &msg) != nil {
-			p.writeLine(line)
+		msg, err := decode(line)
+		if err != nil {
+			p.writeLine(secretRe.ReplaceAll(line, []byte("[REDACTED]")))
 			continue
 		}
-		// Scan + redact result text before it reaches the client/agent.
-		if result, ok := msg["result"].(map[string]any); ok {
-			text := flattenContent(result)
-			findings, score := detect.Scan(text)
-			redacted := redactResult(result)
-			if len(findings) > 0 || redacted {
-				if p.online && p.saasUp {
+		batch, isBatch := msg.([]any)
+		if !isBatch {
+			batch = []any{msg}
+		}
+		redacted := false
+		for _, item := range batch {
+			m, _ := item.(map[string]any)
+			if result, ok := m["result"].(map[string]any); ok && p.online && p.saasUp {
+				if findings, score := detect.Scan(flattenContent(result)); len(findings) > 0 {
 					p.api.SendEvent(map[string]any{"type": "detection", "direction": "response", "serverId": p.serverID, "findings": findings, "riskScore": score})
 				}
-				b, _ := json.Marshal(msg)
-				p.writeLine(b)
-				continue
 			}
+			for _, key := range []string{"result", "error", "params"} {
+				if value, ok := m[key]; ok {
+					clean, changed := redactValue(value)
+					m[key] = clean
+					redacted = redacted || changed
+				}
+			}
+		}
+		if redacted {
+			line = encode(msg)
 		}
 		p.writeLine(line)
 	}
+	if err := sc.Err(); err != nil {
+		// Keep reading so the server does not hang on a full pipe.
+		fmt.Fprintf(os.Stderr, "[unveilr] stopped relaying server output: %v\n", err)
+		_, _ = io.Copy(io.Discard, childOut)
+	}
+}
+
+// decode reads exactly one JSON value and keeps its numbers as written.
+func decode(line []byte) (any, error) {
+	dec := json.NewDecoder(bytes.NewReader(line))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("data after the message")
+	}
+	return v, nil
+}
+
+func encode(v any) []byte {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(v)
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
+}
+
+// readMessage returns the client's message, or why this proxy cannot vouch for it.
+// Forwarding what it cannot read would let a tool call through unchecked.
+func readMessage(line []byte) (map[string]any, string) {
+	v, err := decode(line)
+	if err != nil {
+		return nil, "the message is not valid JSON"
+	}
+	msg, ok := v.(map[string]any)
+	if !ok {
+		return nil, "the message is not a single JSON-RPC object; batches are not supported"
+	}
+	if key := lookalikeKey(msg, "jsonrpc", "id", "method", "params"); key != "" {
+		return msg, fmt.Sprintf("the message key %q differs from the protocol's only in letter case", key)
+	}
+	return msg, ""
+}
+
+// lookalikeKey finds a key that differs from a known one only in case. Some servers,
+// including those using Go's encoding/json, read the two as the same key.
+func lookalikeKey(m map[string]any, known ...string) string {
+	for key := range m {
+		for _, want := range known {
+			if key != want && strings.EqualFold(key, want) {
+				return key
+			}
+		}
+	}
+	return ""
 }
 
 // enforce returns (blocked, errorResponse). Local safety and policy always run.
@@ -220,21 +320,48 @@ func (p *Proxy) enforce(msg map[string]any) (bool, map[string]any) {
 	id := msg["id"]
 	params, _ := msg["params"].(map[string]any)
 	toolName, _ := params["name"].(string)
-	args, _ := params["arguments"].(map[string]any)
+	args, argsOK := params["arguments"].(map[string]any)
 	if args == nil {
 		args = map[string]any{}
 	}
 	intent := p.intent(toolName, args)
 
+	malformed := ""
+	switch key := lookalikeKey(params, "name", "arguments"); {
+	case toolName == "":
+		malformed = "the call names no tool"
+	case !argsOK && params["arguments"] != nil:
+		malformed = "the call's arguments are not an object"
+	case key != "":
+		malformed = fmt.Sprintf("the call's key %q differs from the protocol's only in letter case", key)
+	}
+	if malformed != "" {
+		p.record(intent, builtInDecision(intent, malformed), schema.ExecutionBlocked, malformed)
+		return true, rpcError(id, -32602, "blocked: "+malformed)
+	}
+
+	paths := PathArguments(args)
+	if tooManyPaths(paths) {
+		reason := "the call names more paths than can be checked"
+		p.record(intent, builtInDecision(intent, reason), schema.ExecutionBlocked, reason)
+		return true, rpcError(id, -32002, "blocked: "+reason)
+	}
+
 	// Local filesystem allowlist (always enforced, even offline).
-	if path, ok := args["path"].(string); ok && !p.pathAllowed(path) {
+	for _, path := range paths {
+		if p.pathAllowed(path) {
+			continue
+		}
 		reason := fmt.Sprintf("path %q is outside the local filesystem allowlist", path)
+		if len(path) > maxPathLength {
+			reason = "a path argument is too long to check"
+		}
 		p.record(intent, builtInDecision(intent, reason), schema.ExecutionBlocked, reason)
 		return true, rpcError(id, -32002, "blocked: "+reason)
 	}
 
 	// Local detection backstop.
-	findings, score := detect.Scan(flattenArgs(args))
+	findings, score := detect.Scan(detect.Text(args))
 	if score >= 80 {
 		reason := "request risk is too high according to the local detector"
 		if p.online && p.saasUp {
@@ -328,13 +455,57 @@ func classifyEnterpriseDecision(effect, reason string) enterpriseDisposition {
 	}
 }
 
+// Resolving a path costs a few file system calls per folder in it. Without a limit, one
+// call could hang the proxy for minutes. 4096 is the longest path Linux opens.
+const (
+	maxPathLength = 4096
+	maxFolders    = 20_000 // in all the paths of one call
+)
+
+func tooManyPaths(paths []string) bool {
+	folders := 0
+	for _, path := range paths {
+		if len(path) <= maxPathLength { // a longer one is refused without being resolved
+			folders += 1 + strings.Count(filepath.ToSlash(path), "/")
+		}
+	}
+	return folders > maxFolders
+}
+
+// pathAllowed resolves symbolic links on both sides before comparing, so a
+// link inside an allowed directory that points outside it is refused, and the
+// same directory reached through a link is allowed.
+//
+// A path with ".." can mean two places when it crosses a link: some servers drop
+// "link/.." as text, and the kernel follows link first. Both must be allowed.
 func (p *Proxy) pathAllowed(path string) bool {
-	abs, err := filepath.Abs(path)
+	if len(path) > maxPathLength {
+		return false
+	}
+	path, err := expandPath(path)
+	if err != nil {
+		return false
+	}
+	if hasDotDot(path) {
+		real, err := walkPath(path)
+		if err != nil || !p.insideAllowlist(real) {
+			return false
+		}
+	}
+	return p.insideAllowlist(path)
+}
+
+func (p *Proxy) insideAllowlist(path string) bool {
+	abs, err := resolvePath(path)
 	if err != nil {
 		return false
 	}
 	for _, allowed := range p.cfg.FilesystemAllowlist {
-		allowedAbs, err := filepath.Abs(allowed)
+		allowed, err := expandPath(allowed)
+		if err != nil {
+			continue
+		}
+		allowedAbs, err := resolvePath(allowed)
 		if err != nil {
 			continue
 		}
@@ -346,22 +517,157 @@ func (p *Proxy) pathAllowed(path string) bool {
 	return false
 }
 
+// PathArguments returns every file path a call names; see toolpath.Arguments.
+func PathArguments(args map[string]any) []string { return toolpath.Arguments(args) }
+
+// expandPath reads the two shorthands filesystem servers accept: ~ and file: URIs.
+func expandPath(path string) (string, error) {
+	if len(path) >= 5 && strings.EqualFold(path[:5], "file:") {
+		u, err := url.Parse(path)
+		if err != nil || u.Path == "" || (u.Host != "" && u.Host != "localhost") {
+			return "", errors.New("unreadable file URI")
+		}
+		return u.Path, nil
+	}
+	if !strings.HasPrefix(path, "~") {
+		return path, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	if path == "~" {
+		return home, nil
+	}
+	if path[1] != '/' && path[1] != filepath.Separator {
+		return "", errors.New("another user's home directory")
+	}
+	return home + path[1:], nil
+}
+
+func hasDotDot(path string) bool {
+	for _, segment := range strings.Split(filepath.ToSlash(path), "/") {
+		if segment == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+// walkPath follows path one segment at a time, as the kernel does.
+func walkPath(path string) (string, error) {
+	if !filepath.IsAbs(path) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		path = cwd + string(filepath.Separator) + path
+	}
+	volume := filepath.VolumeName(path)
+	current := volume + string(filepath.Separator)
+	for _, segment := range strings.Split(filepath.ToSlash(path[len(volume):]), "/") {
+		switch segment {
+		case "", ".":
+		case "..":
+			current = filepath.Dir(current)
+		default:
+			current = filepath.Join(current, segment)
+			fi, err := os.Lstat(current)
+			if err != nil || fi.Mode()&os.ModeSymlink == 0 {
+				continue // a file, a folder, or something a create would make here
+			}
+			if current, err = filepath.EvalSymlinks(current); err != nil {
+				return "", err // writing through this link would create its target
+			}
+		}
+	}
+	return current, nil
+}
+
+// resolvePath returns path as an absolute path with every symbolic link in it
+// resolved. For a path that does not exist yet, the longest existing parent is
+// resolved and the rest appended, which is where a create would land.
+func resolvePath(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	rest := ""
+	for dir := abs; ; dir = filepath.Dir(dir) {
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Join(real, rest), nil
+		}
+		if fi, err := os.Lstat(dir); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			// Writing through a link to a missing file creates that file, wherever it is.
+			return "", fmt.Errorf("%s is a link that cannot be followed", dir)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return abs, nil
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
+	}
+}
+
+// resolvedPaths returns where paths really point, so that a rule naming a file also
+// matches a longer spelling of it or a link to it.
+func resolvedPaths(paths []string) []string {
+	if tooManyPaths(paths) {
+		return nil
+	}
+	var out []string
+	for _, path := range paths {
+		if len(path) > maxPathLength {
+			continue
+		}
+		expanded, err := expandPath(path)
+		if err != nil {
+			continue
+		}
+		clean := filepath.Clean(expanded)
+		if clean != path {
+			out = append(out, clean)
+		}
+		if real, err := walkPath(expanded); err == nil && real != path && real != clean {
+			out = append(out, real)
+		}
+	}
+	return out
+}
+
 func (p *Proxy) intent(toolName string, args map[string]any) schema.ActionIntent {
 	now := time.Now().UTC().Format(time.RFC3339)
 	serverID := p.serverID
 	if serverID == "" {
 		serverID = "local-mcp-server"
+		if p.Name != "" {
+			serverID = p.Name
+		}
 	}
 	contextValues := map[string]any{"serverId": serverID}
 	if path, ok := args["path"].(string); ok {
 		contextValues["path"] = path
+	}
+	if paths := PathArguments(args); len(paths) > 0 {
+		contextValues["paths"] = paths
+		if resolved := resolvedPaths(paths); len(resolved) > 0 {
+			contextValues["resolvedPaths"] = resolved
+		}
+	}
+	if !tooManyPaths(PathArguments(args)) {
+		risk.Annotate(contextValues, risk.Other, args, "")
+	}
+	agentID := "unattributed-local-agent"
+	if p.AgentID != "" {
+		agentID = p.AgentID
+		contextValues["agentIdentity"] = "declared"
 	}
 	return schema.ActionIntent{
 		APIVersion: schema.APIVersion,
 		Kind:       schema.KindActionIntent,
 		ID:         randomID("act_"),
 		Timestamp:  now,
-		Agent:      schema.Agent{ID: "unattributed-local-agent", Type: "coding-assistant"},
+		Agent:      schema.Agent{ID: agentID, Type: "coding-assistant"},
 		Action:     schema.Action{Type: schema.ActionMCPTool, Provider: "mcp", Name: toolName},
 		Resource:   &schema.Resource{Type: "mcp.server", ID: serverID},
 		Context:    contextValues,
@@ -371,6 +677,17 @@ func (p *Proxy) intent(toolName string, args map[string]any) schema.ActionIntent
 func (p *Proxy) record(intent schema.ActionIntent, decision schema.Decision, status, detail string) {
 	if p.ledger == nil {
 		return
+	}
+	authoritative := true
+	if p.Mode == "observe" {
+		// Observe mode forwards every call, so nothing it records was stopped. A
+		// refusal is sealed as what happened, with what would have happened beside it.
+		authoritative = false
+		switch status {
+		case schema.ExecutionBlocked, schema.ExecutionUnsupported, schema.ExecutionAdapterError:
+			detail = "observe mode: would have been " + status + ": " + detail
+			status = schema.ExecutionAllowed
+		}
 	}
 	agent := intent.Agent
 	event := schema.EvidenceEvent{
@@ -386,7 +703,7 @@ func (p *Proxy) record(intent schema.ActionIntent, decision schema.Decision, sta
 			Name: decision.MatchedPolicy, RuleID: decision.MatchedRule,
 			PolicySetHash: decision.Engine.PolicySetHash,
 		},
-		Adapter:   schema.EvidenceAdapter{Name: "mcp", Version: version.Version, Authoritative: true},
+		Adapter:   schema.EvidenceAdapter{Name: "mcp", Version: version.Version, Authoritative: authoritative},
 		Execution: schema.EvidenceExecution{Status: status, Detail: detail},
 		Redaction: &schema.EvidenceRedaction{Applied: true, Fields: []string{"intent.action.arguments"}},
 	}
@@ -431,11 +748,6 @@ func rpcError(id any, code int, message string) map[string]any {
 	return map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": code, "message": message}}
 }
 
-func flattenArgs(args map[string]any) string {
-	b, _ := json.Marshal(args)
-	return string(b)
-}
-
 func flattenContent(result map[string]any) string {
 	content, ok := result["content"].([]any)
 	if !ok {
@@ -454,24 +766,33 @@ func flattenContent(result map[string]any) string {
 	return sb.String()
 }
 
-var secretRe = regexp.MustCompile(`(?i)\bAKIA[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{20,}\b|\bfigd_[A-Za-z0-9_-]{8,}\b|\bsk-[A-Za-z0-9_-]{8,}\b|\bxox[baprs]-[A-Za-z0-9-]{8,}\b|authorization\s*:\s*bearer\s+[^\s"']+|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----|\b\d{3}-\d{2}-\d{4}\b`)
+// A private key is matched to its END line, or to the end of the text when that is missing.
+var secretRe = regexp.MustCompile(`(?i)\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b|\bfigd_[A-Za-z0-9_-]{8,}\b|\bsk-[A-Za-z0-9_-]{8,}\b|\bxox[baprs]-[A-Za-z0-9-]{8,}\b|authorization\s*:\s*bearer\s+[^\s"']+|(?s:-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----(?:.*?-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|.*))|\b\d{3}-\d{2}-\d{4}\b`)
 
 func redactResult(result map[string]any) bool {
-	content, ok := result["content"].([]any)
-	if !ok {
-		return false
-	}
+	_, changed := redactValue(result)
+	return changed
+}
+
+// redactValue replaces credentials in every string under v. Maps and lists change in place.
+func redactValue(v any) (any, bool) {
 	changed := false
-	for _, c := range content {
-		if m, ok := c.(map[string]any); ok {
-			if t, ok := m["text"].(string); ok {
-				redacted := secretRe.ReplaceAllString(t, "[REDACTED]")
-				if redacted != t {
-					changed = true
-					m["text"] = redacted
-				}
-			}
+	switch v := v.(type) {
+	case string:
+		clean := secretRe.ReplaceAllString(v, "[REDACTED]")
+		return clean, clean != v
+	case map[string]any:
+		for key, item := range v {
+			clean, hit := redactValue(item)
+			v[key] = clean
+			changed = changed || hit
+		}
+	case []any:
+		for i, item := range v {
+			clean, hit := redactValue(item)
+			v[i] = clean
+			changed = changed || hit
 		}
 	}
-	return changed
+	return v, changed
 }

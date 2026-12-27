@@ -67,6 +67,70 @@ func TestTaskAllowsOnlyTheBoundEnvelope(t *testing.T) {
 	}
 }
 
+// The path is the agent's choice, so a prefix must hold as a directory, not as text.
+func TestResourceScopeHoldsAsADirectory(t *testing.T) {
+	now := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		scope, path string
+		allowed     bool
+	}{
+		{"repo/", "repo/a.txt", true},
+		{"repo/", "repo/sub/a.txt", true},
+		{"repo/", "repo", true},
+		{"repo/", "./repo/a.txt", true},
+		{"repo/", "repo//a.txt", true},
+		{"repo/", "repo/..a.txt", true},
+		{"./repo", "repo/a.txt", true},
+		{".", "a.txt", true},
+		{"/", "/srv/a.txt", true},
+		{"/repo/src", "/repo/src/a.go", true},
+		{"/repo/src/a.go", "/repo/src/a.go", true},
+
+		{"repo/**", "repo/sub/a.txt", true},
+		{"repo/**", "repo-secrets/a.txt", false},
+		{"/**", "/etc/passwd", false}, // name "/" to allow everything
+		{"repo/", "repo/../../etc/passwd", false},
+		{"repo/", "repo/../.env", false},
+		{"repo/", "repo/..", false},
+		{"repo/", `repo\..\.env`, false},
+		{"repo/", "repo-secrets/.env", false},
+		{"/repo/src", "/repo/src-secrets/.env", false},
+		{"/repo/src/a.go", "/repo/src/a.go.bak", false},
+		// The kernel follows link before "..", so this can leave repo/ even though the text does not.
+		{"repo/", "repo/link/../a.txt", false},
+		{".", "../a.txt", false},
+		{".", "/etc/passwd", false},
+		{"", "repo/a.txt", false},
+	} {
+		t.Run(tc.scope+" "+tc.path, func(t *testing.T) {
+			task, err := Parse([]byte(taskYAML()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			task.Spec.Resources = []string{tc.scope}
+			got := Tighten(allow(), intent("read_file", "agent-a", "sess-1", tc.path), &task, nil, nil, now)
+			if tc.allowed && got.Effect != schema.EffectAllow {
+				t.Fatalf("denied: %+v", got)
+			}
+			if !tc.allowed && (got.Effect != schema.EffectDeny || got.ReasonCodes[0] != CodeResourceDenied) {
+				t.Fatalf("got %+v", got)
+			}
+		})
+	}
+}
+
+func TestMissingAgentDenies(t *testing.T) {
+	task, err := Parse([]byte(taskYAML()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	got := Tighten(allow(), intent("read_file", "", "sess-1", "repo/a.txt"), &task, nil, nil, now)
+	if got.Effect != schema.EffectDeny || got.ReasonCodes[0] != CodeMissing {
+		t.Fatalf("got %+v", got)
+	}
+}
+
 func TestExpiredTaskDenies(t *testing.T) {
 	raw := taskYAML()
 	raw = replace(raw, "2099-01-01T00:00:00Z", "2000-01-01T00:00:00Z")

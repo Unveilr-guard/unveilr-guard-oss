@@ -5,7 +5,10 @@
 package suppress
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,7 +41,10 @@ func Load(path string) (File, error) {
 		return File{}, err
 	}
 	var f File
-	if err := yaml.Unmarshal(data, &f); err != nil {
+	// A misspelled "expires" must not turn a temporary suppression into a permanent one.
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&f); err != nil && !errors.Is(err, io.EOF) {
 		return File{}, fmt.Errorf("parse suppressions: %w", err)
 	}
 	for _, e := range f.Suppressions {

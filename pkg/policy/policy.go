@@ -13,7 +13,9 @@ package policy
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 
@@ -104,6 +106,13 @@ func Parse(data []byte) (Policy, error) {
 	if err := dec.Decode(&p); err != nil {
 		return Policy{}, fmt.Errorf("parse: %w", err)
 	}
+	// Only the first document is read, so a second one must not look like it applies.
+	var extra any
+	if err := dec.Decode(&extra); err != nil && !errors.Is(err, io.EOF) {
+		return Policy{}, fmt.Errorf("parse: %w", err)
+	} else if extra != nil {
+		return Policy{}, errors.New("parse: one policy per file; move the document after --- to its own file")
+	}
 	return p, nil
 }
 
@@ -162,7 +171,12 @@ func Validate(p Policy) []Problem {
 			// is deliberate it should say so with an explicit wildcard field.
 			add(r.ID, "match must constrain at least one field", true)
 		}
-		for k := range r.Match {
+		for k, m := range r.Match {
+			for _, v := range m.Values {
+				if v == "" {
+					add(r.ID, fmt.Sprintf("match key %q has an empty value, which never matches", k), true)
+				}
+			}
 			if !knownPath(k) {
 				// Not fatal: the intent shape is open (context is free-form), so
 				// an unknown path may be intentional. But a typo like

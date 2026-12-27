@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	mcpdiscovery "go.unveilr.ai/guard/internal/discovery/mcp"
 )
 
 // Finding is one static repository result. Evidence is redacted.
@@ -31,6 +33,8 @@ type Finding struct {
 	Limitations  string   `json:"limitations"`
 	Verification string   `json:"verification"`
 	Capability   string   `json:"capability"`
+	// Authority is set on findings about what an agent may do through one server.
+	Authority *AuthorityDetail `json:"authority,omitempty"`
 }
 
 const (
@@ -40,9 +44,9 @@ const (
 )
 
 var (
-	awsKey      = regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`)
-	ghToken     = regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{36,}\b`)
-	privateKey  = regexp.MustCompile(`-----BEGIN (RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----`)
+	awsKey      = regexp.MustCompile(`\b(AKIA|ASIA)[0-9A-Z]{16}\b`)
+	ghToken     = regexp.MustCompile(`\b(gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{36,})\b`)
+	privateKey  = regexp.MustCompile(`-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY( BLOCK)?-----`)
 	injection   = regexp.MustCompile(`(?i)\b(ignore|disregard|forget)\b.{0,40}\b(previous|prior|above|all)\b.{0,20}\b(instructions?|prompts?|rules?)\b`)
 	pipeShell   = regexp.MustCompile(`(?i)(curl|wget)\b[^\n|]{0,200}\|\s*(sh|bash|zsh)\b`)
 	floatRef    = regexp.MustCompile(`(?i)uses:\s*[^\s@]+@(main|master|HEAD|latest)\b`)
@@ -82,12 +86,13 @@ func Scan(root string) ([]Finding, error) {
 			return nil
 		}
 		rel, relErr := filepath.Rel(root, path)
-		if relErr != nil || strings.HasPrefix(rel, "..") {
+		if relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return nil
 		}
 		out = append(out, scanFile(root, path)...)
 		return nil
 	})
+	out = append(out, finish(scanProjectAuthority(root))...)
 	return out, err
 }
 
@@ -289,8 +294,13 @@ func scanMCP(rel, text string) []Finding {
 		cmd, _ := spec["command"].(string)
 		url, _ := spec["url"].(string)
 		args := stringArgs(spec["args"])
-		joined := strings.Join(append([]string{cmd}, args...), " ")
-		evidence := name + " " + joined + " " + url
+		// Detection reads the real arguments; what is shown has credentials removed.
+		shownURL := url
+		if url != "" {
+			shownURL = mcpdiscovery.RedactURL(url)
+		}
+		joined := strings.Join(append([]string{cmd}, mcpdiscovery.RedactArgs(args)...), " ")
+		evidence := name + " " + joined + " " + shownURL
 		if isShellCommand(cmd) || containsDangerousTool(args) {
 			out = append(out, Finding{
 				Rule: "UVR-1201", Severity: "high", Confidence: "medium",
@@ -331,7 +341,7 @@ func scanMCP(rel, text string) []Finding {
 				Rule: "UVR-1401", Severity: "medium", Confidence: "medium",
 				File: rel, Capability: CapabilityDeclared,
 				Message:     "MCP server " + name + " uses a remote endpoint without a declared credential header",
-				Evidence:    name + " " + url,
+				Evidence:    name + " " + shownURL,
 				Remediation: "Prefer a pinned local server. If a remote server is required, document its identity and do not embed secrets in the URL.",
 				Limitations: "Absence of a headers field is not proof the server is malicious.",
 			})
