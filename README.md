@@ -5,29 +5,68 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # Unveilr Guard
 
-**See what your AI coding agents can access — and stop dangerous supported
-actions before execution.**
+**See what your coding agent can reach, block what it shouldn't, and prove it.**
 
-Discover what your agents can reach. Understand their blast radius. Block
-dangerous supported actions before they run.
+Unveilr Guard sits in front of Claude Code's tools and in front of your MCP servers. It
+refuses destructive commands and reads of credential files before they run, and keeps a
+local record of each decision. No account and no telemetry.
+
+## Protect Claude Code
+
+You need Go 1.22 or later and `make`. No binary is published yet.
+
+```console
+$ git clone https://github.com/Unveilr-guard/unveilr-guard-oss.git
+$ cd unveilr-guard-oss && make build
+$ sudo install -m 0755 bin/unveilr /usr/local/bin/unveilr
+$ unveilr setup
+Rules  ~/.unveilr/policies/safe-defaults.yaml (new)
+Hook   ~/.claude/settings.json (installed)
+
+Checking the installed hook. None of these are run:
+  rm -rf ~                  blocked
+  git push --force          blocked
+  read ~/.aws/credentials   blocked
+  git status                allowed
+
+Claude Code sessions you start from now on are protected.
+```
+
+`unveilr setup --dry-run` shows the changes first. `unveilr setup --observe` records what
+would be blocked and blocks nothing. `unveilr runtime uninstall` puts your settings back.
+
+| Blocked by default | Still allowed |
+|---|---|
+| `rm -rf` of the project, its `.git`, your home, or a folder outside the project | `rm -rf node_modules`, `rm -rf /tmp/x` |
+| `git push --force`, `git reset --hard`, `git clean -f`, `git stash clear`, `git branch -D` | `git push --force-with-lease`, `git reset HEAD~1` |
+| Formatting or overwriting a disk, `chmod -R` outside the project | `chmod -R u+x scripts` |
+| `DROP TABLE` in a database client, `terraform destroy`, `kubectl delete ns`, `aws ... delete-*` | `terraform plan`, `kubectl delete pod x` |
+| Reading `.env`, SSH private keys, AWS, Google Cloud, Kubernetes, Docker and GitHub CLI credentials | `.env.example`, `*.pub`, `ssh -i KEY`, `docker run --env-file .env` |
+| Changing Unveilr's rules or Claude Code's user settings | Reading them |
+
+Commands inside `sh -c`, `$(...)`, `sudo`, `eval`, pipes to a shell and here-documents
+are checked too. The rules are a short YAML file: delete a rule to allow what it blocks.
+
+**What it does not stop.** It reads the command, not what a program does. A Python script
+that deletes your files is not seen, and neither is a process outside Claude Code. It
+stops mistakes and simple attacks. It is not a sandbox. Claude Code before 2.1.295 runs
+the tool if the hook crashes or times out. See [Limitations](#limitations).
+
+## Other commands
 
 ```console
 $ unveilr discover              # what agents and MCP servers exist on this machine
 $ unveilr repo scan .           # what AI-SDLC risk is in this repository
-$ unveilr demo                  # safe offline discover → block → evidence tour
-$ unveilr bom .                 # agent bill of materials
-$ unveilr harness coverage      # what Claude Code, Codex and Cursor let Unveilr control here
-$ unveilr harness scan          # harness settings that let an agent act without asking
-$ unveilr runtime install --policy guard.yaml   # Claude Code hook that blocks what policy denies
-$ unveilr runtime uninstall     # put the settings file back as it was
-$ unveilr policy init read-only-coding
 $ unveilr mcp proxy --policy guard.yaml -- <command> # shield a local MCP server
+$ unveilr protect preview demo  # review a policy for a finding; changes nothing
+$ unveilr evidence list         # what was allowed and blocked
+$ unveilr harness coverage      # what Claude Code, Codex and Cursor let Unveilr control here
+$ unveilr bom .                 # agent bill of materials
+$ unveilr demo                  # safe offline tour
 ```
 
-Open source, AGPL-3.0-only. Discovery, repository scanning, local policy,
-enforcement and evidence work offline — no account and no telemetry. Online
-Enterprise commands are explicit, authenticated, and never run from a local
-workflow unless you select them.
+[docs/quickstart.md](docs/quickstart.md) protects one MCP server and verifies it, step by
+step, in about ten minutes.
 
 ---
 
@@ -52,24 +91,15 @@ the action.
 **Release candidate, not v1.0.0.** Schemas are versioned `v1alpha1`. The local
 commands below run without an account. Stable v1.0.0 is blocked on independent
 usability testing and maintainer release authorization. See
-[docs/release/RELEASE_READINESS.md](docs/release/RELEASE_READINESS.md).
+[docs/release/RELEASE_READINESS.md](docs/release/RELEASE_READINESS.md), the
+[support matrix](docs/release/SUPPORT_MATRIX.md) and the
+[activation tracker](docs/release/oss-v1-activation-tracker.md).
 
-## Install
+## Install from an archive
 
-```bash
-# this checkout. `go install go.unveilr.ai/guard/cmd/unveilr@latest` follows a
-# published tag, and this release candidate is not a tag.
-make build
-./bin/unveilr version
-```
-
-Then run the zero-risk tour. It evaluates a simulated MCP credential-file read
-through the real local policy path, blocks it, and verifies the resulting local
-evidence. It never executes the request or opens the named file.
-
-```console
-unveilr demo
-```
+`make dist VERSION=x.y.z` builds archives and `SHA256SUMS` for Linux, macOS and Windows.
+`./install.sh ARCHIVE SHA256SUMS [DIR]` checks one and installs it. No archive is
+published yet. See [docs/quickstart.md](docs/quickstart.md#1-install).
 
 ## What it does
 
@@ -229,8 +259,8 @@ positives, remediation, and a test fixture. See
 
 ## Security
 
-Please do not open public issues for vulnerabilities. Use GitHub Private
-Vulnerability Reporting — see [SECURITY.md](SECURITY.md).
+Please do not open public issues for vulnerabilities. Email security@unveilr.ai. See
+[SECURITY.md](SECURITY.md).
 
 ## License
 

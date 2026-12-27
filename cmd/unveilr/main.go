@@ -24,6 +24,7 @@ import (
 	"go.unveilr.ai/guard/internal/evidence"
 	"go.unveilr.ai/guard/internal/policy/evaluator"
 	"go.unveilr.ai/guard/internal/policy/loader"
+	"go.unveilr.ai/guard/internal/risk"
 	"go.unveilr.ai/guard/internal/version"
 	"go.unveilr.ai/guard/pkg/schema"
 )
@@ -31,6 +32,8 @@ import (
 const usage = `unveilr — Local Shield CLI (v%s)
 
 Usage:
+  unveilr setup [--observe] [--dry-run]  Protect Claude Code now: installs default rules
+                                         and the hook, then checks that they block
   unveilr repo scan [path] [--json] [--fail-on tier]
                                          Scan a repository for AI-SDLC findings
                                          (secrets, injection, unsafe MCP config,
@@ -52,6 +55,13 @@ Usage:
                                         Coding-agent harnesses (Claude Code, Codex,
                                         Cursor): what is installed, what Unveilr
                                         controls at each boundary, and risky settings
+  unveilr fixture init DIR               Create a synthetic project to test a protection against
+  unveilr protect preview [PATH]         Propose a policy for an MCP write finding; changes nothing
+  unveilr protect apply [PATH] --preview ID --yes
+                                        Apply exactly that preview. Not verified until verify passes
+  unveilr protect rollback [PATH] --yes  Remove the protection; restores .mcp.json when unchanged
+  unveilr verify [PATH] [--baseline]     Run the negative and positive controls against the fixture
+  unveilr verify compare [PATH]          Before/after report from the evidence ledger
   unveilr runtime install|status|uninstall [--scope user|project|managed]
                                         Add, check or remove the Unveilr hook in
                                         Claude Code settings. Uninstall restores the
@@ -116,8 +126,16 @@ func main() {
 		os.Exit(cmdHarness(os.Args[2:]))
 	case "hook":
 		os.Exit(cmdHook(cfg, os.Args[2:], os.Stdin, os.Stderr))
+	case "setup":
+		os.Exit(cmdSetup(cfg, os.Args[2:]))
 	case "runtime":
 		os.Exit(cmdRuntime(os.Args[2:]))
+	case "fixture":
+		os.Exit(cmdFixture(os.Args[2:]))
+	case "protect":
+		os.Exit(cmdProtect(cfg, os.Args[2:]))
+	case "verify":
+		os.Exit(cmdVerify(cfg, os.Args[2:]))
 	case "authority":
 		os.Exit(cmdAuthority(os.Args[2:]))
 	case "task":
@@ -210,6 +228,8 @@ func cmdScan(args []string) {
 		return
 	}
 
+	scrub(&agents, false)
+	scrub(&servers, false)
 	if len(agents) == 0 {
 		fmt.Println("No locally-installed coding agents found.")
 	} else {
@@ -288,7 +308,8 @@ func cmdProxy(cfg config.Config, args []string) {
 	mode := fs.String("mode", "enforce", "enforce or observe")
 	taskPath := fs.String("task", "", "local task authorization YAML")
 	sessionID := fs.String("session", "", "session id; must match the task when set")
-	agentID := fs.String("agent", "", "declared agent id checked against the task")
+	agentID := fs.String("agent", "", "declared agent id, recorded in evidence; checked against the task when --task is set")
+	name := fs.String("name", "", "local server name recorded in evidence, such as its .mcp.json key")
 	sessionPolicy := fs.String("session-policy", "", "multi-action session policy YAML")
 	var policyPaths stringList
 	fs.Var(&policyPaths, "policy", "local YAML policy file or directory (repeatable)")
@@ -319,6 +340,8 @@ func cmdProxy(cfg config.Config, args []string) {
 		os.Exit(2)
 	}
 	p.Mode = *mode
+	p.Name = *name
+	p.AgentID = *agentID
 	if *mode == "observe" {
 		fmt.Fprintln(os.Stderr, "[unveilr] observe mode records decisions and still forwards tool calls")
 	}
@@ -460,6 +483,10 @@ func (s *stringList) Set(value string) error {
 }
 
 func mustLoadPolicies(cfg config.Config, commandLine stringList) loader.Result {
+	if cfg.Err != nil {
+		fmt.Fprintf(os.Stderr, "configuration: %v\n", cfg.Err)
+		os.Exit(1)
+	}
 	paths := []string(commandLine)
 	if len(paths) == 0 {
 		paths = cfg.PolicyPaths
@@ -486,6 +513,10 @@ func localPolicyIntent(serverID, tool string, args map[string]any) schema.Action
 	if path, ok := args["path"].(string); ok {
 		contextValues["path"] = path
 	}
+	if paths := mcpadapter.PathArguments(args); len(paths) > 0 {
+		contextValues["paths"] = paths
+	}
+	risk.Annotate(contextValues, risk.Other, args, "")
 	now := time.Now().UTC().Format(time.RFC3339)
 	return schema.ActionIntent{
 		APIVersion: schema.APIVersion, Kind: schema.KindActionIntent,

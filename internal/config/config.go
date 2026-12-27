@@ -7,6 +7,7 @@ package config
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,6 +24,9 @@ type Config struct {
 	PolicyPaths []string `json:"policyPaths,omitempty"`
 	// EvidencePath is the append-only local hash-chain ledger.
 	EvidencePath string `json:"evidencePath,omitempty"`
+	// Err is why the config file could not be used. Its policy paths and allowlist are
+	// then unknown, so anything that enforces must stop instead of using defaults.
+	Err error `json:"-"`
 }
 
 func defaults() Config {
@@ -43,8 +47,12 @@ func Load() Config {
 
 	if home, err := os.UserHomeDir(); err == nil {
 		path := filepath.Join(home, ".unveilr", "config.json")
-		if data, err := os.ReadFile(path); err == nil {
-			_ = json.Unmarshal(data, &c)
+		data, err := os.ReadFile(path)
+		if err == nil {
+			err = json.Unmarshal(data, &c)
+		}
+		if err != nil && !os.IsNotExist(err) {
+			c.Err = fmt.Errorf("%s: %w", path, err)
 		}
 	}
 

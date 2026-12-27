@@ -82,3 +82,14 @@ func TestHarnessCommandRejectsUnknownInput(t *testing.T) {
 		}
 	}
 }
+
+func TestHarnessScanSARIFKeepsTheGateAndRefusesTwoFormats(t *testing.T) {
+	_, project := isolated(t)
+	writeFile(t, filepath.Join(project, ".claude", "settings.json"), `{"permissions": {"allow": ["Bash"]}}`)
+	if code := cmdHarness([]string{"scan", "--project", project, "--no-exec", "--sarif", "--fail-on", "high"}); code != 1 {
+		t.Fatalf("SARIF output must not change the CI gate, got %d", code)
+	}
+	if code := cmdHarness([]string{"scan", "--project", project, "--no-exec", "--sarif", "--json"}); code != 2 {
+		t.Fatalf("two output formats at once is a usage error, got %d", code)
+	}
+}

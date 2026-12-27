@@ -57,6 +57,8 @@ type fileFinding struct {
 	Limitations  string `json:"limitations,omitempty"`
 	Verification string `json:"verification,omitempty"`
 	FindingID    string `json:"findingId,omitempty"`
+	// Authority is set for findings about one MCP server's capabilities.
+	Authority *repo.AuthorityDetail `json:"authority,omitempty"`
 }
 
 type inspectResult struct {
@@ -64,6 +66,8 @@ type inspectResult struct {
 	FilesScanned int           `json:"filesScanned"`
 	Score        int           `json:"score"`
 	Findings     []fileFinding `json:"findings"`
+	// Suppressed counts findings hidden by the repository's own suppression file.
+	Suppressed int `json:"suppressed,omitempty"`
 }
 
 // cmdInspect is the CLI wrapper: parse flags, run the pure scan, print,
@@ -133,6 +137,11 @@ func runInspectScan(target string) (inspectResult, error) {
 				}
 				return nil
 			}
+			// A symbolic link found while walking can point anywhere, such as a
+			// credentials file outside the tree. Only the path given is followed.
+			if d.Type()&os.ModeSymlink != 0 {
+				return nil
+			}
 			walkOne(p)
 			return nil
 		})
@@ -142,27 +151,35 @@ func runInspectScan(target string) (inspectResult, error) {
 	result.Score = maxScore
 	if info.IsDir() {
 		repoFindings, repoErr := repo.Scan(target)
-		if repoErr == nil {
-			sup, _ := suppress.Load(filepath.Join(target, ".unveilr-suppress.yaml"))
-			now := time.Now()
-			for _, f := range repoFindings {
-				if ok, _ := sup.Match(f.Rule, f.File, now); ok {
-					continue
-				}
-				// The content detector already reports credential material under
-				// SEC-* ids. Keep that result so one secret is one finding.
-				if f.Rule == "UVR-1003" || strings.Contains(f.Message, "Private key material") {
-					continue
-				}
-				result.Findings = append(result.Findings, fileFinding{
-					Finding: detect.Finding{
-						Category: "repository", Severity: f.Severity, Message: f.Message, Rule: f.Rule,
-					},
-					File: f.File, Line: f.Line, Evidence: f.Evidence, Remediation: f.Remediation,
-					Confidence: f.Confidence, Limitations: f.Limitations, Verification: f.Verification,
-					FindingID: f.ID,
-				})
+		if repoErr != nil {
+			return inspectResult{}, repoErr // half a scan must not read as a clean one
+		}
+		var sup suppress.File
+		supPath := filepath.Join(target, ".unveilr-suppress.yaml")
+		if fi, err := os.Lstat(supPath); err == nil && fi.Mode().IsRegular() && fi.Size() <= maxFileBytes {
+			if sup, err = suppress.Load(supPath); err != nil {
+				fmt.Fprintf(os.Stderr, "unveilr: %s was ignored: %q\n", supPath, err)
 			}
+		}
+		now := time.Now()
+		for _, f := range repoFindings {
+			if ok, _ := sup.Match(f.Rule, f.File, now); ok {
+				result.Suppressed++
+				continue
+			}
+			// The content detector already reports credential material under
+			// SEC-* ids. Keep that result so one secret is one finding.
+			if f.Rule == "UVR-1003" || strings.Contains(f.Message, "Private key material") {
+				continue
+			}
+			result.Findings = append(result.Findings, fileFinding{
+				Finding: detect.Finding{
+					Category: "repository", Severity: f.Severity, Message: f.Message, Rule: f.Rule,
+				},
+				File: f.File, Line: f.Line, Evidence: f.Evidence, Remediation: f.Remediation,
+				Confidence: f.Confidence, Limitations: f.Limitations, Verification: f.Verification,
+				FindingID: f.ID, Authority: f.Authority,
+			})
 		}
 	}
 
@@ -205,6 +222,10 @@ func readIfScannable(path string) (string, error) {
 }
 
 func printInspectHuman(r inspectResult) {
+	scrub(&r, false)
+	if r.Suppressed > 0 {
+		fmt.Printf("%d finding(s) hidden by .unveilr-suppress.yaml in the scanned directory.\n", r.Suppressed)
+	}
 	if len(r.Findings) == 0 {
 		fmt.Printf("No findings in %d file(s) scanned under %s.\n", r.FilesScanned, r.Path)
 		return
@@ -214,6 +235,13 @@ func printInspectHuman(r inspectResult) {
 	for _, f := range r.Findings {
 		fmt.Printf("  %-8s %-8s %s\n", strings.ToUpper(f.Severity), f.Rule, f.Message)
 		fmt.Printf("           %s\n", f.File)
+		if f.Authority != nil {
+			fmt.Printf("           authority: %s, %s\n", f.Authority.Classification, f.Authority.Necessity)
+			fmt.Printf("           enforcement point: %s\n", f.Authority.EnforcementPoint)
+			if f.FindingID != "" {
+				fmt.Printf("           id: %s\n", f.FindingID)
+			}
+		}
 		if f.Remediation != "" {
 			fmt.Printf("           fix: %s\n", f.Remediation)
 		}

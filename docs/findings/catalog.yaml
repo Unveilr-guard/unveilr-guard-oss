@@ -131,6 +131,30 @@ findings:
     severity: HIGH
     status: planned
 
+  - id: UVR-1206
+    title: MCP server can write files that the approved task does not need
+    category: mcp
+    severity: MEDIUM
+    status: implemented
+    detector: repo/mcp-authority
+    summary: >-
+      A stdio server in the project's .mcp.json has write tools (known from its
+      package: the Unveilr fixture, or @modelcontextprotocol/server-filesystem
+      2.4.2), and .unveilr/task.yaml lists capabilities that exclude them. The
+      authority is CONFIGURED, not observed. Cleared when the server runs behind
+      unveilr mcp proxy in enforce mode with a policy that denies those tools.
+      unveilr protect preview proposes that change.
+
+  - id: UVR-1207
+    title: MCP server can write files and no approved task says whether that is needed
+    category: mcp
+    severity: LOW
+    status: implemented
+    detector: repo/mcp-authority
+    summary: >-
+      As UVR-1206, without a readable .unveilr/task.yaml. Necessity is UNKNOWN,
+      so the write capability is not reported as excessive.
+
   # ── AWS ─────────────────────────────────────────────────────────────────
   - id: UVR-1301
     title: Agent-accessible identity can call iam:PassRole

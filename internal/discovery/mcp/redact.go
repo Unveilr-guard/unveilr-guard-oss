@@ -35,7 +35,7 @@ var secretFlagName = regexp.MustCompile(`(?i)(api[_-]?key|token|secret|password|
 // secretValueShape is a fallback for a value that is clearly a live credential
 // even when the flag beside it is not obviously named (a bare positional
 // argument, or a vendor prefix we recognise on sight).
-var secretValueShape = regexp.MustCompile(`^(sk-|pk_live_|gh[pousr]_|figd_|xox[baprs]-|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})`)
+var secretValueShape = regexp.MustCompile(`^(sk-|pk_live_|gh[pousr]_|github_pat_|figd_|xox[baprs]-|(AKIA|ASIA)[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})`)
 
 // HTTP authorization headers are credential-bearing even when the opaque
 // value has no vendor-specific prefix. MCP configs commonly express these as
@@ -55,6 +55,18 @@ func redactArgs(args []string) []string {
 	copy(out, args)
 
 	for i, a := range out {
+		// A connection string holds its password in the URL, before any '='.
+		if scheme := strings.Index(a, "://"); scheme >= 0 {
+			key, val, ok := splitFlagValue(a)
+			if !ok || scheme < len(key) {
+				out[i] = redactURLArg(a)
+				continue
+			}
+			if !secretFlagName.MatchString(key) && !secretValue(val) {
+				out[i] = key + "=" + redactURLArg(val)
+				continue
+			}
+		}
 		if key, val, ok := splitFlagValue(a); ok {
 			if secretFlagName.MatchString(key) || secretValue(val) {
 				out[i] = key + "=" + redacted
@@ -76,6 +88,13 @@ func redactArgs(args []string) []string {
 	return out
 }
 
+// RedactArgs and RedactURL are for other packages that display a server's
+// command or endpoint, such as the repository scanner's MCP findings.
+func RedactArgs(args []string) []string { return redactArgs(args) }
+
+// RedactURL strips credentials from a server URL; see redactURL.
+func RedactURL(raw string) string { return redactURL(raw) }
+
 func looksLikeFlag(s string) bool {
 	return strings.HasPrefix(s, "-")
 }
@@ -91,6 +110,14 @@ func splitFlagValue(s string) (key, val string, ok bool) {
 	return s[:idx], s[idx+1:], true
 }
 
+// redactURLArg leaves a URL without credentials exactly as written.
+func redactURLArg(raw string) string {
+	if clean := redactURL(raw); strings.Contains(clean, "REDACTED") {
+		return clean
+	}
+	return raw
+}
+
 // redactURL strips credential-shaped material from a server URL. args are
 // not the only place a streamable-HTTP MCP endpoint can carry a live
 // credential — userinfo (https://user:key@host/mcp) and query parameters
@@ -98,7 +125,8 @@ func splitFlagValue(s string) (key, val string, ok bool) {
 func redactURL(raw string) string {
 	u, err := neturl.Parse(raw)
 	if err != nil {
-		return raw
+		// The parser cannot say where the credentials are, so none of it is shown.
+		return redacted
 	}
 	if u.User != nil {
 		u.User = neturl.User(redacted)
@@ -120,6 +148,9 @@ func redactURL(raw string) string {
 			q[k] = vs
 		}
 		u.RawQuery = q.Encode()
+	}
+	if secretFlagName.MatchString(u.Fragment) {
+		u.Fragment, u.RawFragment = redacted, ""
 	}
 	return u.String()
 }

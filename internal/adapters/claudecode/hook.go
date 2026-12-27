@@ -16,16 +16,18 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
-	"sort"
+	"regexp"
 	"strings"
 	"time"
 
 	"go.unveilr.ai/guard/internal/evidence"
 	"go.unveilr.ai/guard/internal/policy/evaluator"
+	"go.unveilr.ai/guard/internal/risk"
 	"go.unveilr.ai/guard/internal/scanner/detect"
+	"go.unveilr.ai/guard/internal/toolpath"
 	"go.unveilr.ai/guard/internal/version"
 	"go.unveilr.ai/guard/pkg/policy"
 	"go.unveilr.ai/guard/pkg/schema"
@@ -101,15 +103,29 @@ func Normalize(in Input) schema.ActionIntent {
 	case in.ToolName == "WebFetch" || in.ToolName == "WebSearch":
 		action.Type = ActionWebFetch
 	}
-	for _, key := range []string{"file_path", "notebook_path", "path"} {
-		if p := stringField(in.ToolInput, key); p != "" {
-			if !filepath.IsAbs(p) && in.Cwd != "" {
-				p = filepath.Join(in.Cwd, p)
+	if paths := toolpath.Arguments(in.ToolInput); len(paths) > 0 {
+		var all []string
+		for _, p := range paths {
+			p = absolute(p, in.Cwd)
+			all = append(all, p)
+			// A rule naming a file must also match a link to it.
+			if real, err := filepath.EvalSymlinks(p); err == nil && real != p {
+				all = append(all, real)
 			}
-			ctx["path"] = filepath.Clean(p)
-			break
 		}
+		ctx["path"] = all[0]
+		ctx["paths"] = all
 	}
+	kind := risk.Other
+	switch {
+	case in.ToolName == "Glob" || in.ToolName == "LS":
+		kind = risk.Lists
+	case action.Type == ActionFSRead:
+		kind = risk.Reads
+	case action.Type == schema.ActionFSWrite:
+		kind = risk.Writes
+	}
+	risk.Annotate(ctx, kind, in.ToolInput, in.Cwd)
 	if u := stringField(in.ToolInput, "url"); u != "" {
 		ctx["url"] = u
 	}
@@ -127,7 +143,7 @@ func Normalize(in Input) schema.ActionIntent {
 // proxy's order, and records one evidence event.
 func (h Hook) Decide(in Input) Result {
 	intent := Normalize(in)
-	if _, score := detect.Scan(flatten(in.ToolInput)); score >= detectorBlockScore {
+	if _, score := detect.Scan(detect.Text(in.ToolInput)); score >= detectorBlockScore {
 		return h.finish(intent, builtIn(intent, "the request's risk is too high according to the local detector"), true)
 	}
 	decision, err := evaluator.New(version.Version).Evaluate(context.Background(), intent, h.Policies)
@@ -215,13 +231,15 @@ func splitMCP(name string) (server, tool string) {
 	return rest, rest
 }
 
+var assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+
 // programOf returns the first program a shell command runs, skipping leading
 // VAR=value assignments. It is a matching aid for exact-match policy, not a
 // parser: `sh -c 'curl ...'` reports sh, which is why a policy that names
 // programs should also deny the shells it does not expect.
 func programOf(command string) string {
 	for _, field := range strings.Fields(command) {
-		if strings.Contains(field, "=") && !strings.HasPrefix(field, "=") && !strings.ContainsAny(field, "/") {
+		if assignment.MatchString(field) {
 			continue
 		}
 		return filepath.Base(strings.Trim(field, `"'`))
@@ -229,23 +247,22 @@ func programOf(command string) string {
 	return ""
 }
 
+// absolute reads ~ and relative paths the way Claude Code's tools do.
+func absolute(p, cwd string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			p = home + p[1:]
+		}
+	}
+	if !filepath.IsAbs(p) && cwd != "" {
+		p = filepath.Join(cwd, p)
+	}
+	return filepath.Clean(p)
+}
+
 func stringField(m map[string]any, key string) string {
 	s, _ := m[key].(string)
 	return s
-}
-
-func flatten(v map[string]any) string {
-	keys := make([]string, 0, len(v))
-	for k := range v {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	var b strings.Builder
-	for _, k := range keys {
-		raw, _ := json.Marshal(v[k])
-		b.WriteString(k + "=" + string(raw) + "\n")
-	}
-	return b.String()
 }
 
 func randomID(prefix string) string {

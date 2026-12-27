@@ -4,6 +4,8 @@
 |---|---|---|
 | `unveilr mcp proxy` stdio `tools/call` | enforce (default) | Matching deny, unsupported effect, task/session tighten, filesystem allowlist miss, high-risk detector score. The request bytes are not written to the child. |
 | `unveilr mcp proxy --mode observe` | observe | Nothing. The decision is recorded and the call is forwarded. |
+| `unveilr protect apply` | configuration | Nothing by itself. It starts the server through `unveilr mcp proxy` in enforce mode with a generated deny policy. Reported as `APPLIED_NOT_VERIFIED`. |
+| `unveilr verify` | verification | Nothing. It starts the fixture server as `.mcp.json` configures it, requests a write and a read, and passes only if the proxy denied the write by policy under the configured revision, the file was not created, and the read worked. A crash or error is `UNKNOWN`, never a pass. |
 | `unveilr policy test` | simulation | Nothing is executed. |
 | `unveilr repo scan` | report | Nothing is blocked. |
 | Direct MCP, shell, or cloud API | uncovered | Not visible to this binary. |

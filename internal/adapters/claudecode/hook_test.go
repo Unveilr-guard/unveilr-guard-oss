@@ -187,3 +187,11 @@ func TestProgramOf(t *testing.T) {
 		}
 	}
 }
+
+func TestProgramOfSkipsAssignmentsWithSlashes(t *testing.T) {
+	for command, want := range map[string]string{"A=/x/y curl http://h": "curl", "./a=b/run": "run", "A=1 B=2 wget x": "wget"} {
+		if got := programOf(command); got != want {
+			t.Errorf("programOf(%q) = %q, want %q", command, got, want)
+		}
+	}
+}

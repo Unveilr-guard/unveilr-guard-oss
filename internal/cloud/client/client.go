@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"time"
 
@@ -22,7 +23,18 @@ type Client struct {
 }
 
 func New(cfg config.Config) *Client {
-	return &Client{cfg: cfg, http: &http.Client{Timeout: 15 * time.Second}}
+	return &Client{cfg: cfg, http: &http.Client{
+		Timeout: 15 * time.Second,
+		// A redirect can point to plain http, and it would carry the token on the same host.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
+}
+
+const maxResponse = 8 << 20
+
+func loopback(host string) bool {
+	ip := net.ParseIP(host)
+	return host == "localhost" || (ip != nil && ip.IsLoopback())
 }
 
 func (c *Client) do(method, path string, body any, out any) error {
@@ -35,6 +47,9 @@ func (c *Client) do(method, path string, body any, out any) error {
 	if err != nil {
 		return err
 	}
+	if c.cfg.APIToken != "" && req.URL.Scheme != "https" && !loopback(req.URL.Hostname()) {
+		return fmt.Errorf("refusing to send the API token to %s without https", req.URL.Host)
+	}
 	req.Header.Set("Content-Type", "application/json")
 	for k, v := range c.cfg.AuthHeaders() {
 		req.Header.Set(k, v)
@@ -44,7 +59,13 @@ func (c *Client) do(method, path string, body any, out any) error {
 		return err
 	}
 	defer resp.Body.Close()
-	data, _ := io.ReadAll(resp.Body)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
+	if err != nil {
+		return err
+	}
+	if len(data) > maxResponse {
+		return fmt.Errorf("%s %s: the response is too large", method, path)
+	}
 	if resp.StatusCode >= 300 {
 		return fmt.Errorf("%s %s -> %d: %s", method, path, resp.StatusCode, string(data))
 	}

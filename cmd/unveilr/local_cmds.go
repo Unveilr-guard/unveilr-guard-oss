@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"text/tabwriter"
 	"time"
 
 	mcpadapter "go.unveilr.ai/guard/internal/adapters/mcp"
@@ -305,15 +306,27 @@ func cmdEvidenceList(cfg config.Config, args []string) int {
 	defer file.Close()
 	sc := bufio.NewScanner(file)
 	sc.Buffer(make([]byte, 64*1024), 8*1024*1024)
-	fmt.Printf("%-6s %-28s %-18s %s\n", "SEQ", "EVENT", "EFFECT", "EXECUTION")
+	// ADAPTER says who wrote the record: mcp is the proxy's own decision,
+	// unveilr-verify an observation by unveilr verify, unveilr-protect a change
+	// to configuration. EXECUTION is what happened to the call.
+	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "SEQ\tADAPTER\tACTION\tRESOURCE\tEFFECT\tEXECUTION\tEVENT")
 	for sc.Scan() {
 		var rec evidence.Record
 		if err := json.Unmarshal(sc.Bytes(), &rec); err != nil {
+			tw.Flush()
 			fmt.Fprintf(os.Stderr, "evidence list: malformed record\n")
 			return 1
 		}
-		fmt.Printf("%-6d %-28s %-18s %s\n", rec.Sequence, rec.Event.EventID, rec.Event.Decision.Effect, rec.Event.Execution.Status)
+		e := rec.Event
+		resource := "-"
+		if e.Intent.Resource != nil && e.Intent.Resource.ID != "" {
+			resource = e.Intent.Resource.ID
+		}
+		scrub(&e, false)
+		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\n", rec.Sequence, e.Adapter.Name, e.Intent.Action.Name, resource, e.Decision.Effect, e.Execution.Status, e.EventID)
 	}
+	tw.Flush()
 	fmt.Fprintln(os.Stderr, "Verification: local hash chain only. This is tamper-evident to a holder of the file, not independent attestation.")
 	return 0
 }
@@ -352,6 +365,13 @@ func bindTask(p *mcpadapter.Proxy, taskPath, sessionID, agentID, sessionPolicyPa
 	}
 	if sessionID != "" && sessionID != task.Spec.SessionID {
 		return fmt.Errorf("session %q does not match task session %q", sessionID, task.Spec.SessionID)
+	}
+	// Evidence names the agent the operator claims: --agent, or else the task's.
+	// The tightener below changed only its own copy of the intent, so records
+	// said unattributed-local-agent even with a task bound.
+	p.AgentID = task.Spec.AgentID
+	if agentID != "" {
+		p.AgentID = agentID
 	}
 	var sequences []taskauth.SequenceRule
 	if sessionPolicyPath != "" {

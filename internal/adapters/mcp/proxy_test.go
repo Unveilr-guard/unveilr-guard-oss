@@ -14,6 +14,7 @@ import (
 	"go.unveilr.ai/guard/internal/config"
 	"go.unveilr.ai/guard/internal/evidence"
 	"go.unveilr.ai/guard/pkg/policy"
+	"go.unveilr.ai/guard/pkg/schema"
 )
 
 const denyReadPolicy = `apiVersion: guard.unveilr.ai/v1alpha1
@@ -205,5 +206,125 @@ func TestResponseRedactionDoesNotDependOnDetectorCoverage(t *testing.T) {
 	encoded, _ := json.Marshal(result)
 	if strings.Contains(string(encoded), "opaque-value-123") || strings.Contains(string(encoded), "figd_livecredential") {
 		t.Fatalf("credential survived response redaction: %s", encoded)
+	}
+}
+
+func TestObserveModeSealsWhatActuallyHappened(t *testing.T) {
+	p, path := testProxy(t, []policy.Policy{testPolicy(t, denyReadPolicy)}, []string{"/tmp"})
+	p.Mode = "observe"
+	if blocked, _ := p.enforce(toolCall("read_file", map[string]any{"path": "/tmp/x"})); !blocked {
+		t.Fatal("the decision is still a deny; only its consequence changes in observe mode")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec struct {
+		Event struct {
+			Execution struct {
+				Status string `json:"status"`
+				Detail string `json:"detail"`
+			} `json:"execution"`
+			Adapter struct {
+				Authoritative bool `json:"authoritative"`
+			} `json:"adapter"`
+		} `json:"event"`
+	}
+	if err := json.Unmarshal(bytes.SplitN(raw, []byte("\n"), 2)[0], &rec); err != nil {
+		t.Fatal(err)
+	}
+	// The call is forwarded in observe mode, so the ledger must not say it was blocked.
+	if rec.Event.Execution.Status != "allowed" || !strings.Contains(rec.Event.Execution.Detail, "would have been blocked") || rec.Event.Adapter.Authoritative {
+		t.Fatalf("observe evidence: %+v", rec.Event)
+	}
+}
+
+func TestRecordsNameTheServerAndTheDeclaredAgent(t *testing.T) {
+	p, path := testProxy(t, []policy.Policy{testPolicy(t, denyReadPolicy)}, []string{"/tmp"})
+	p.Name = "workspace-files"
+	p.AgentID = "fixture-agent"
+	if blocked, _ := p.enforce(toolCall("read_file", map[string]any{"path": "/tmp/x"})); !blocked {
+		t.Fatal("the deny policy should still apply")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec struct {
+		Event schema.EvidenceEvent `json:"event"`
+	}
+	if err := json.Unmarshal(bytes.SplitN(raw, []byte("\n"), 2)[0], &rec); err != nil {
+		t.Fatal(err)
+	}
+	in := rec.Event.Intent
+	if in.Resource == nil || in.Resource.ID != "workspace-files" || in.Context["serverId"] != "workspace-files" {
+		t.Fatalf("resource = %+v, context = %v", in.Resource, in.Context)
+	}
+	if in.Agent.ID != "fixture-agent" || in.Context["agentIdentity"] != "declared" {
+		t.Fatalf("agent = %+v, context = %v", in.Agent, in.Context)
+	}
+}
+
+func TestWithoutANameOrAgentTheRecordKeepsTheOldDefaults(t *testing.T) {
+	p, _ := testProxy(t, nil, []string{"/tmp"})
+	in := p.intent("read_file", map[string]any{"path": "/tmp/x"})
+	if in.Resource.ID != "local-mcp-server" || in.Agent.ID != "unattributed-local-agent" {
+		t.Fatalf("defaults changed: %+v %+v", in.Resource, in.Agent)
+	}
+	if _, ok := in.Context["agentIdentity"]; ok {
+		t.Fatal("an undeclared agent must not be marked declared")
+	}
+}
+
+func TestAPolicyCanMatchTheNamedServer(t *testing.T) {
+	pol := testPolicy(t, `apiVersion: guard.unveilr.ai/v1alpha1
+kind: Policy
+metadata: {name: one-server}
+spec:
+  rules:
+    - id: deny-writes-here
+      match: {resource.id: workspace-files, action.name: write_file}
+      effect: deny
+`)
+	p, _ := testProxy(t, []policy.Policy{pol}, []string{"/tmp"})
+	call := toolCall("write_file", map[string]any{"path": "/tmp/x"})
+	if blocked, _ := p.enforce(call); blocked {
+		t.Fatal("an unnamed proxy is not workspace-files")
+	}
+	p.Name = "workspace-files"
+	if blocked, _ := p.enforce(call); !blocked {
+		t.Fatal("the named proxy must apply the server's rule")
+	}
+}
+
+func TestAllowlistFollowsLinksBeforeComparing(t *testing.T) {
+	allowed := t.TempDir()
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "secret"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "secret"), filepath.Join(allowed, "innocent")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(allowed, "dir")); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(allowed, alias); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := testProxy(t, nil, []string{allowed})
+	for path, want := range map[string]bool{
+		filepath.Join(allowed, "new.txt"):           true,  // a create inside
+		filepath.Join(allowed, "a", "b", "new.txt"): true,  // a create in a new subdirectory
+		filepath.Join(alias, "new.txt"):             true,  // the same directory through a link
+		filepath.Join(allowed, "innocent"):          false, // a link to a file outside
+		filepath.Join(allowed, "dir", "secret"):     false, // through a linked directory
+		filepath.Join(allowed, "dir", "new.txt"):    false, // a create through a linked directory
+		filepath.Join(allowed, "..", "escape"):      false,
+	} {
+		if got := p.pathAllowed(path); got != want {
+			t.Errorf("%s: allowed = %v, want %v", path, got, want)
+		}
 	}
 }

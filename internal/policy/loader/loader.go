@@ -67,9 +67,17 @@ func DiscoverDefaults() []string {
 	}
 	var out []string
 	for _, candidate := range candidates {
-		if _, err := os.Stat(candidate); err == nil {
-			out = append(out, candidate)
+		info, err := os.Stat(candidate)
+		if err != nil {
+			continue
 		}
+		if info.IsDir() {
+			// An empty default directory is normal; Load rejects an empty named one.
+			if entries, err := os.ReadDir(candidate); err == nil && !hasYAML(entries) {
+				continue
+			}
+		}
+		out = append(out, candidate)
 	}
 	return out
 }
@@ -97,6 +105,9 @@ func policyFiles(paths []string) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read policy directory %s: %w", path, err)
 		}
+		if !hasYAML(entries) {
+			return nil, fmt.Errorf("policy directory %s has no .yaml or .yml file", path)
+		}
 		for _, entry := range entries {
 			if entry.IsDir() || !isYAML(entry.Name()) {
 				continue
@@ -110,6 +121,15 @@ func policyFiles(paths []string) ([]string, error) {
 	}
 	sort.Strings(files)
 	return files, nil
+}
+
+func hasYAML(entries []os.DirEntry) bool {
+	for _, entry := range entries {
+		if !entry.IsDir() && isYAML(entry.Name()) {
+			return true
+		}
+	}
+	return false
 }
 
 func isYAML(path string) bool {

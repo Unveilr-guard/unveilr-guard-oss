@@ -1,0 +1,101 @@
+# SPDX-FileCopyrightText: 2026 <UNVEILR LEGAL ENTITY>
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# A pushed v* tag builds and tests the archives, then opens a DRAFT GitHub Release with
+# them, SHA256SUMS, the Homebrew formula and a build attestation. Nothing is public until
+# a maintainer publishes the draft.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  dist:
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.22"
+          check-latest: true
+      - id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+      - name: Release check
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: sh scripts/release-check.sh "$VERSION"
+      - run: make check
+      - run: make trust
+      - name: Archives, checksums, formula and notes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          sh scripts/dist.sh "$VERSION"
+          sh scripts/homebrew-formula.sh "$VERSION" dist/SHA256SUMS > dist/unveilr.rb
+          cp install.sh dist/
+          awk -v h="## $VERSION" '$0 == h { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
+          test -s notes.md
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: unveilr-release
+          path: |
+            dist/
+            notes.md
+          if-no-files-found: error
+
+  try:
+    # Installs from the archive as a user would, without Go.
+    needs: dist
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-22.04, archive: linux_amd64 }
+          - { runner: macos-14, archive: darwin_arm64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: unveilr-release
+      - name: Install, run the quickstart, and run setup in an empty home
+        env:
+          VERSION: ${{ needs.dist.outputs.version }}
+          ARCHIVE: ${{ matrix.archive }}
+        run: |
+          sh install.sh "dist/unveilr_${VERSION}_${ARCHIVE}.tar.gz" dist/SHA256SUMS "$RUNNER_TEMP/bin"
+          "$RUNNER_TEMP/bin/unveilr" version | grep -F "$VERSION"
+          sh scripts/activation-quickstart.sh "$RUNNER_TEMP/bin/unveilr"
+          mkdir -p "$RUNNER_TEMP/home/.claude"
+          HOME="$RUNNER_TEMP/home" "$RUNNER_TEMP/bin/unveilr" setup --no-exec
+
+  draft:
+    needs: [dist, try]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: unveilr-release
+      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: dist/*.tar.gz
+      - name: Open the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -- --draft --verify-tag --title "Unveilr Guard $TAG" --notes-file notes.md
+          case "$TAG" in *-*) set -- "$@" --prerelease ;; esac
+          gh release create "$TAG" "$@" dist/*

@@ -23,6 +23,7 @@ func isolatedHome(t *testing.T) string {
 	}
 	t.Setenv(envVar, home)
 	t.Setenv("PATH", "") // no binaries resolvable
+	t.Setenv("CODEX_HOME", "")
 	return home
 }
 
@@ -64,6 +65,28 @@ func TestDetectFindsCursorByConfigDir(t *testing.T) {
 
 	if len(got) != 1 || got[0].Name != "cursor" {
 		t.Fatalf("got %v, want exactly cursor", got)
+	}
+}
+
+func TestDetectFindsCodexByItsHomeOrCODEX_HOME(t *testing.T) {
+	home := isolatedHome(t)
+	if err := os.Mkdir(filepath.Join(home, ".codex"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := Detect(); len(got) != 1 || got[0].Name != "codex" {
+		t.Fatalf("got %v, want exactly codex", got)
+	}
+
+	moved := filepath.Join(t.TempDir(), "codex-state")
+	if err := os.Mkdir(moved, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(home, ".codex")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODEX_HOME", moved)
+	if got := Detect(); len(got) != 1 || got[0].Name != "codex" || got[0].Evidence != "path:"+moved {
+		t.Fatalf("CODEX_HOME relocates Codex's state: got %v", got)
 	}
 }
 

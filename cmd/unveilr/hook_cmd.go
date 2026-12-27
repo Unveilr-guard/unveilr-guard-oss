@@ -51,6 +51,9 @@ func cmdHook(cfg config.Config, args []string, stdin io.Reader, stderr io.Writer
 		return hookBlockExit
 	}
 
+	if cfg.Err != nil {
+		return refuse("the configuration could not be read: " + cfg.Err.Error())
+	}
 	raw, err := io.ReadAll(io.LimitReader(stdin, maxHookInput+1))
 	if err != nil || len(raw) > maxHookInput {
 		return refuse("the hook input could not be read")
