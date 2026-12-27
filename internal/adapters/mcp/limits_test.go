@@ -37,7 +37,7 @@ func TestHugePathsNeitherHangTheProxyNorBreakTheLedger(t *testing.T) {
 			p, ledger := testProxy(t, nil, []string{"/tmp"})
 			start := time.Now()
 			p.EvaluateToolCall("read", args)
-			if took := time.Since(start); took > 5*time.Second {
+			if took := time.Since(start); took > checkLimit {
 				t.Fatalf("the check took %s", took)
 			}
 			p.EvaluateToolCall(strings.Repeat("n", 3_000_000), nil)
